@@ -49,6 +49,7 @@ try {
         fallback: result.fallback,
         attempts: result.attempts,
         parseErrors: result.errors,
+        usage: result.completion.usage,
         turn: result.turn,
         raw: result.completion.text,
       },

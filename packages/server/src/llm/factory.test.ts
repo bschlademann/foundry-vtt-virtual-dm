@@ -11,12 +11,25 @@ describe("createLlmAdapter", () => {
     expect(adapter.name).toBe("mock");
   });
 
-  it("builds the OpenCode adapter for Big Pickle", () => {
+  it("builds the session-backed OpenCode adapter by default", () => {
     const adapter = createLlmAdapter(
       loadConfig({
         MODEL_PROVIDER: "opencode",
         MODEL: "big-pickle",
         OPENCODE_URL: "http://127.0.0.1:4096",
+      }),
+    );
+
+    expect(adapter.name).toBe("opencode-session");
+  });
+
+  it("builds the stateless OpenCode adapter in generate mode", () => {
+    const adapter = createLlmAdapter(
+      loadConfig({
+        MODEL_PROVIDER: "opencode",
+        MODEL: "big-pickle",
+        OPENCODE_URL: "http://127.0.0.1:4096",
+        OPENCODE_MODE: "generate",
       }),
     );
 

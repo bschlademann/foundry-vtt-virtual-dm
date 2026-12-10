@@ -29,4 +29,6 @@ export interface LlmAdapter {
   /** Stable name for logs and tests, e.g. "opencode" or "mock". */
   readonly name: string;
   complete(request: LlmRequest): Promise<LlmCompletion>;
+  /** Release provider-side resources (for example a temporary session). */
+  close?(): Promise<void>;
 }

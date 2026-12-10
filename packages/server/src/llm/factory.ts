@@ -2,6 +2,7 @@ import type { ServerConfig } from "../config";
 import { createMockAdapter, type MockScript } from "./mock";
 import { createOpenAICompatibleAdapter } from "./openai-compatible";
 import { createOpenCodeAdapter } from "./opencode";
+import { createOpenCodeSessionAdapter } from "./opencode-session";
 import type { LlmAdapter } from "./types";
 
 export interface CreateLlmAdapterOptions {
@@ -22,15 +23,21 @@ export function createLlmAdapter(
         model: config.model,
       });
 
-    case "opencode":
-      return createOpenCodeAdapter({
+    case "opencode": {
+      const opencode = {
         model: config.model,
         ...(config.opencodeUrl !== undefined ? { baseUrl: config.opencodeUrl } : {}),
         ...(config.opencodePassword !== undefined ? { password: config.opencodePassword } : {}),
         ...(config.opencodeDirectory !== undefined ? { directory: config.opencodeDirectory } : {}),
         ...(config.llmTimeoutMs !== undefined ? { timeoutMs: config.llmTimeoutMs } : {}),
         ...(options.fetch !== undefined ? { fetch: options.fetch } : {}),
-      });
+      };
+      // Session mode is the working default for the local desktop service: its
+      // free-API limit rejects the stateless generate endpoint.
+      return config.opencodeMode === "generate"
+        ? createOpenCodeAdapter(opencode)
+        : createOpenCodeSessionAdapter(opencode);
+    }
 
     case "openai-compatible":
       if (config.baseUrl === undefined || config.baseUrl.trim().length === 0) {

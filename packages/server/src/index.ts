@@ -45,6 +45,11 @@ async function shutdown(signal: string): Promise<void> {
   }
   shuttingDown = true;
   logger.info(`Received ${signal}, shutting down`);
+  try {
+    await llm.close?.();
+  } catch (error) {
+    logger.warn("Closing the LLM adapter failed", error);
+  }
   await hub.close();
   process.exit(0);
 }

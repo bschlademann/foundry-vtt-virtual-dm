@@ -1,5 +1,8 @@
 export type ModelProvider = "mock" | "opencode" | "openai-compatible";
 
+/** How the OpenCode adapter talks to the local service. */
+export type OpenCodeMode = "session" | "generate";
+
 export type LogLevel = "debug" | "info" | "warn" | "error";
 
 export interface ServerConfig {
@@ -16,6 +19,8 @@ export interface ServerConfig {
   opencodePassword?: string;
   /** Project directory used to resolve OpenCode's model catalogue. */
   opencodeDirectory?: string;
+  /** Session-backed generation (default) or the stateless generate endpoint. */
+  opencodeMode: OpenCodeMode;
   /** Upper bound for one LLM request. */
   llmTimeoutMs: number;
   language: string;
@@ -23,6 +28,7 @@ export interface ServerConfig {
 }
 
 const PROVIDERS: readonly ModelProvider[] = ["mock", "opencode", "openai-compatible"];
+const OPENCODE_MODES: readonly OpenCodeMode[] = ["session", "generate"];
 const LOG_LEVELS: readonly LogLevel[] = ["debug", "info", "warn", "error"];
 
 const DEFAULT_PORT = 8787;
@@ -46,6 +52,13 @@ export function loadConfig(env: Record<string, string | undefined> = process.env
     throw new Error(`Unknown LOG_LEVEL "${logLevel}". Expected one of: ${LOG_LEVELS.join(", ")}`);
   }
 
+  const opencodeMode = (env.OPENCODE_MODE ?? "session") as OpenCodeMode;
+  if (!OPENCODE_MODES.includes(opencodeMode)) {
+    throw new Error(
+      `Unknown OPENCODE_MODE "${opencodeMode}". Expected one of: ${OPENCODE_MODES.join(", ")}`,
+    );
+  }
+
   return {
     port: parsePort(env.PORT),
     token: env.TOKEN ?? "",
@@ -57,6 +70,7 @@ export function loadConfig(env: Record<string, string | undefined> = process.env
     ...(env.OPENCODE_URL ? { opencodeUrl: env.OPENCODE_URL } : {}),
     ...(env.OPENCODE_PASSWORD ? { opencodePassword: env.OPENCODE_PASSWORD } : {}),
     ...(env.OPENCODE_DIRECTORY ? { opencodeDirectory: env.OPENCODE_DIRECTORY } : {}),
+    opencodeMode,
     llmTimeoutMs: parseTimeout(env.LLM_TIMEOUT_MS),
     language: env.LANGUAGE ?? "de",
     logLevel,

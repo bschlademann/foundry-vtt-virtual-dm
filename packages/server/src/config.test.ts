@@ -11,6 +11,7 @@ describe("loadConfig", () => {
     expect(config.model).toBe("big-pickle");
     expect(config.language).toBe("de");
     expect(config.logLevel).toBe("info");
+    expect(config.opencodeMode).toBe("session");
     expect(config.llmTimeoutMs).toBe(120_000);
   });
 
@@ -41,12 +42,14 @@ describe("loadConfig", () => {
       OPENCODE_URL: "http://127.0.0.1:4096",
       OPENCODE_PASSWORD: "secret",
       OPENCODE_DIRECTORY: "C:\\campaign",
+      OPENCODE_MODE: "generate",
       LLM_TIMEOUT_MS: "45000",
     });
 
     expect(config.opencodeUrl).toBe("http://127.0.0.1:4096");
     expect(config.opencodePassword).toBe("secret");
     expect(config.opencodeDirectory).toBe("C:\\campaign");
+    expect(config.opencodeMode).toBe("generate");
     expect(config.llmTimeoutMs).toBe(45_000);
   });
 
@@ -69,5 +72,9 @@ describe("loadConfig", () => {
 
   it("rejects an unknown log level", () => {
     expect(() => loadConfig({ LOG_LEVEL: "loud" })).toThrow(/Unknown LOG_LEVEL/);
+  });
+
+  it("rejects an unknown OpenCode mode", () => {
+    expect(() => loadConfig({ OPENCODE_MODE: "chat" })).toThrow(/Unknown OPENCODE_MODE/);
   });
 });
