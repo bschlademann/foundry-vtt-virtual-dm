@@ -9,6 +9,13 @@ export interface ServerConfig {
   modelProvider: ModelProvider;
   model: string;
   baseUrl?: string;
+  /** Explicit OpenCode server URL; otherwise discovered from the service. */
+  opencodeUrl?: string;
+  opencodePassword?: string;
+  /** Project directory used to resolve OpenCode's model catalogue. */
+  opencodeDirectory?: string;
+  /** Upper bound for one LLM request. */
+  llmTimeoutMs: number;
   language: string;
   logLevel: LogLevel;
 }
@@ -44,6 +51,10 @@ export function loadConfig(env: Record<string, string | undefined> = process.env
     modelProvider,
     model: env.MODEL ?? "big-pickle",
     ...(env.BASE_URL ? { baseUrl: env.BASE_URL } : {}),
+    ...(env.OPENCODE_URL ? { opencodeUrl: env.OPENCODE_URL } : {}),
+    ...(env.OPENCODE_PASSWORD ? { opencodePassword: env.OPENCODE_PASSWORD } : {}),
+    ...(env.OPENCODE_DIRECTORY ? { opencodeDirectory: env.OPENCODE_DIRECTORY } : {}),
+    llmTimeoutMs: parseTimeout(env.LLM_TIMEOUT_MS),
     language: env.LANGUAGE ?? "de",
     logLevel,
   };
@@ -59,4 +70,20 @@ function parsePort(raw: string | undefined): number {
     throw new Error(`Invalid PORT "${raw}". Expected an integer between 1 and 65535.`);
   }
   return port;
+}
+
+const DEFAULT_LLM_TIMEOUT_MS = 120_000;
+
+function parseTimeout(raw: string | undefined): number {
+  if (raw === undefined || raw === "") {
+    return DEFAULT_LLM_TIMEOUT_MS;
+  }
+
+  const timeout = Number(raw);
+  if (!Number.isInteger(timeout) || timeout < 1_000 || timeout > 600_000) {
+    throw new Error(
+      `Invalid LLM_TIMEOUT_MS "${raw}". Expected an integer between 1000 and 600000.`,
+    );
+  }
+  return timeout;
 }

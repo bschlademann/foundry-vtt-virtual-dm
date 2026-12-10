@@ -11,6 +11,7 @@ describe("loadConfig", () => {
     expect(config.model).toBe("big-pickle");
     expect(config.language).toBe("de");
     expect(config.logLevel).toBe("info");
+    expect(config.llmTimeoutMs).toBe(120_000);
   });
 
   it("reads explicit values", () => {
@@ -31,6 +32,25 @@ describe("loadConfig", () => {
     expect(config.language).toBe("en");
     expect(config.logLevel).toBe("debug");
     expect(config.baseUrl).toBe("http://127.0.0.1:11434/v1");
+  });
+
+  it("reads OpenCode server settings and a custom timeout", () => {
+    const config = loadConfig({
+      OPENCODE_URL: "http://127.0.0.1:4096",
+      OPENCODE_PASSWORD: "secret",
+      OPENCODE_DIRECTORY: "C:\\campaign",
+      LLM_TIMEOUT_MS: "45000",
+    });
+
+    expect(config.opencodeUrl).toBe("http://127.0.0.1:4096");
+    expect(config.opencodePassword).toBe("secret");
+    expect(config.opencodeDirectory).toBe("C:\\campaign");
+    expect(config.llmTimeoutMs).toBe(45_000);
+  });
+
+  it("rejects an invalid LLM timeout", () => {
+    expect(() => loadConfig({ LLM_TIMEOUT_MS: "5" })).toThrow(/Invalid LLM_TIMEOUT_MS/);
+    expect(() => loadConfig({ LLM_TIMEOUT_MS: "nope" })).toThrow(/Invalid LLM_TIMEOUT_MS/);
   });
 
   it("rejects an invalid port", () => {

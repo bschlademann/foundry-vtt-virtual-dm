@@ -2,12 +2,14 @@ import { loadConfig } from "./config";
 import { createBridge } from "./bridge";
 import { loadDotEnv } from "./env";
 import { startHub } from "./hub";
+import { createLlmAdapter } from "./llm/factory";
 import { createLogger } from "./logger";
 
 loadDotEnv();
 
 const config = loadConfig();
 const logger = createLogger(config.logLevel);
+const llm = createLlmAdapter(config);
 
 if (config.token.length === 0) {
   logger.error("TOKEN is not set. Copy .env.example to .env, choose a token, and restart.");
@@ -32,7 +34,7 @@ hub.onDisconnect((client) => {
 
 logger.info(
   `WebSocket hub listening on ws://127.0.0.1:${hub.port} ` +
-    `(provider ${config.modelProvider}, model ${config.model})`,
+    `(adapter ${llm.name}, provider ${config.modelProvider}, model ${config.model})`,
 );
 
 let shuttingDown = false;
