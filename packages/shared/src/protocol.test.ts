@@ -118,6 +118,11 @@ describe("ClientMessageSchema", () => {
     };
     expect(ClientMessageSchema.parse(message)).toEqual(message);
   });
+
+  it("accepts a check error", () => {
+    const message = { type: "checkError", requestId: "req-1", message: "kein Ergebnis" };
+    expect(ClientMessageSchema.parse(message)).toEqual(message);
+  });
 });
 
 describe("PcSheetSchema", () => {

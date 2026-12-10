@@ -204,18 +204,27 @@ export const CheckResultMessageSchema = z.object({
   messageId: z.string().max(64).nullable(),
 });
 
+/** The module could not perform or read the roll; the server aborts the check. */
+export const CheckErrorMessageSchema = z.object({
+  type: z.literal("checkError"),
+  requestId: idString,
+  message: z.string().min(1).max(500),
+});
+
 export const ClientMessageSchema = z.discriminatedUnion("type", [
   HelloMessageSchema,
   PingMessageSchema,
   ActorImportMessageSchema,
   RequestCheckMessageSchema,
   CheckResultMessageSchema,
+  CheckErrorMessageSchema,
 ]);
 
 export type ClientMessage = z.infer<typeof ClientMessageSchema>;
 export type ActorImportMessage = z.infer<typeof ActorImportMessageSchema>;
 export type RequestCheckMessage = z.infer<typeof RequestCheckMessageSchema>;
 export type CheckResultMessage = z.infer<typeof CheckResultMessageSchema>;
+export type CheckErrorMessage = z.infer<typeof CheckErrorMessageSchema>;
 
 /* ------------------------------------------------------------------ */
 /* Server -> client                                                    */
