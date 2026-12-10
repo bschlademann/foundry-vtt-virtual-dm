@@ -41,6 +41,7 @@ export class VirtualDmSocket {
   #running = false;
   #attempt = 0;
   #latencyMs: number | null = null;
+  #ready = false;
 
   #reconnectTimer: ReturnType<typeof setTimeout> | null = null;
   #connectTimer: ReturnType<typeof setTimeout> | null = null;
@@ -52,6 +53,18 @@ export class VirtualDmSocket {
 
   get latencyMs(): number | null {
     return this.#latencyMs;
+  }
+
+  get connected(): boolean {
+    return this.#ready;
+  }
+
+  /** Send a protocol message; returns false when not authenticated yet. */
+  send(message: ClientMessage): boolean {
+    if (!this.#ready) {
+      return false;
+    }
+    return this.#send(message);
   }
 
   connect(): void {
@@ -66,6 +79,7 @@ export class VirtualDmSocket {
   disconnect(): void {
     this.#running = false;
     this.#attempt = 0;
+    this.#ready = false;
     this.#clearTimers();
 
     const socket = this.#socket;
@@ -133,6 +147,7 @@ export class VirtualDmSocket {
     socket.onclose = (event) => {
       this.#clearConnectTimer();
       this.#stopPing();
+      this.#ready = false;
       if (this.#socket === socket) {
         this.#socket = null;
       }
@@ -171,6 +186,7 @@ export class VirtualDmSocket {
       case "welcome":
         this.#attempt = 0;
         this.#latencyMs = null;
+        this.#ready = true;
         this.#setState("connected");
         this.#options.handlers.onLog(
           `Verbunden (Server ${message.serverVersion}, Protokoll ${message.protocol}).`,
@@ -189,18 +205,20 @@ export class VirtualDmSocket {
         this.#options.handlers.onLog(`Server meldet Fehler [${message.code}]: ${message.message}`);
         if (message.code === "unauthorized") {
           this.#running = false;
+          this.#ready = false;
           this.#setState("disconnected", "Token abgelehnt");
         }
         break;
     }
   }
 
-  #send(message: ClientMessage): void {
+  #send(message: ClientMessage): boolean {
     const socket = this.#socket;
     if (!socket || socket.readyState !== WebSocket.OPEN) {
-      return;
+      return false;
     }
     socket.send(JSON.stringify(message));
+    return true;
   }
 
   #scheduleReconnect(): void {

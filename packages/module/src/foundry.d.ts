@@ -2,8 +2,44 @@
  * Minimal ambient declarations for the Foundry globals used so far.
  *
  * Only what the module actually touches is declared here. The real Foundry API
- * types can be adopted later once we depend on them more heavily (M1/M2).
+ * types can be adopted later once we depend on them more heavily.
  */
+
+interface FoundryItem {
+  readonly id?: string;
+  readonly name?: string;
+  readonly type?: string;
+  readonly system?: Record<string, unknown>;
+}
+
+interface FoundryActor {
+  readonly id: string;
+  readonly name: string;
+  readonly img?: string;
+  readonly type: string;
+  readonly system?: Record<string, unknown>;
+  readonly items?: FoundryItem[] | { contents: FoundryItem[] };
+  toObject(): Record<string, unknown>;
+  rollSkill?(...args: unknown[]): Promise<unknown>;
+  rollAbility?(...args: unknown[]): Promise<unknown>;
+  rollAbilityCheck?(...args: unknown[]): Promise<unknown>;
+}
+
+interface FoundryRoll {
+  readonly total: number;
+  readonly formula: string;
+  readonly dice?: Array<{ results?: Array<{ result?: number }> }>;
+  evaluate(options?: Record<string, unknown>): Promise<FoundryRoll>;
+  toMessage(
+    data?: Record<string, unknown>,
+    options?: Record<string, unknown>,
+  ): Promise<{ id?: string } & Record<string, unknown>>;
+}
+
+interface FoundryChatMessage {
+  readonly id?: string;
+  readonly rolls?: FoundryRoll[];
+}
 
 declare const Hooks: {
   once(hook: string, callback: (...args: unknown[]) => void): void;
@@ -45,10 +81,40 @@ declare namespace foundry {
   }
 }
 
+declare class Roll implements FoundryRoll {
+  constructor(formula: string, data?: Record<string, unknown>);
+  readonly total: number;
+  readonly formula: string;
+  readonly dice?: Array<{ results?: Array<{ result?: number }> }>;
+  evaluate(options?: Record<string, unknown>): Promise<FoundryRoll>;
+  toMessage(
+    data?: Record<string, unknown>,
+    options?: Record<string, unknown>,
+  ): Promise<{ id?: string } & Record<string, unknown>>;
+}
+
+declare class ChatMessage {
+  readonly id?: string;
+  static create(data: Record<string, unknown>): Promise<{ id?: string } & Record<string, unknown>>;
+  static getSpeaker(options: Record<string, unknown>): Record<string, unknown>;
+}
+
 declare const game: {
   version: string;
   system: { id: string; version: string };
   modules: Map<string, { active: boolean }>;
+  actors: {
+    readonly contents: FoundryActor[];
+    get(id: string): FoundryActor | undefined;
+  };
+  messages: {
+    readonly contents: FoundryChatMessage[];
+  };
+  user: {
+    readonly name: string;
+    readonly isGM: boolean;
+    readonly character: FoundryActor | null;
+  };
   settings: {
     register(moduleId: string, key: string, config: Record<string, unknown>): void;
     get(moduleId: string, key: string): unknown;

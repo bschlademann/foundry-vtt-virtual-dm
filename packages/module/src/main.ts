@@ -1,6 +1,14 @@
+import type { RollCheckMessage, ServerMessage } from "@virtual-dm/shared";
+
+import { buildActorImport, listCharacterActors, type ActorOption } from "./actor";
+import { postChatLine } from "./chat";
 import { VirtualDmPanel } from "./panel";
+import { rollAbilityCheck, rollSkillCheck } from "./rolls";
 import { getSettings, MODULE_ID, MODULE_VERSION, registerSettings } from "./settings";
 import { VirtualDmSocket, type ConnectionState } from "./socket";
+
+const CHECK_SKILL = "per" as const;
+const CHECK_DC = 14;
 
 let panel: VirtualDmPanel | null = null;
 let socket: VirtualDmSocket | null = null;
@@ -10,18 +18,36 @@ let currentState: ConnectionState = "disconnected";
 let currentDetail: string | undefined;
 let currentLatency: number | null = null;
 
+let actors: ActorOption[] = [];
+let selectedActorId = "";
+let pcLabel: string | null = null;
+
 function log(line: string): void {
   console.log(`${MODULE_ID} | ${line}`);
   panel?.appendLog(line);
 }
 
-function refreshStatus(): void {
-  panel?.updateStatus({
+function refreshPanel(): void {
+  if (!panel) {
+    return;
+  }
+  panel.update({
     state: currentState,
     ...(currentDetail !== undefined ? { detail: currentDetail } : {}),
     url: getSettings().serverUrl,
     latencyMs: currentLatency,
+    actors,
+    selectedActorId,
+    pcLabel,
   });
+}
+
+function refreshActors(): void {
+  actors = listCharacterActors();
+  if (!actors.some((actor) => actor.id === selectedActorId)) {
+    selectedActorId = game.user.character?.id ?? actors[0]?.id ?? "";
+  }
+  refreshPanel();
 }
 
 function ensureClient(): VirtualDmSocket {
@@ -48,18 +74,154 @@ function ensureClient(): VirtualDmSocket {
       onStateChange: (state, detail) => {
         currentState = state;
         currentDetail = detail;
-        refreshStatus();
+        refreshPanel();
       },
       onLatency: (ms) => {
         currentLatency = ms;
-        refreshStatus();
+        refreshPanel();
       },
       onLog: log,
+      onMessage: handleServerMessage,
     },
   });
 
   clientSignature = signature;
   return socket;
+}
+
+function importActor(actorId: string): void {
+  const actor = game.actors.get(actorId);
+  if (!actor) {
+    log("Charakter nicht gefunden. Bitte die Actor-Liste neu laden.");
+    refreshActors();
+    return;
+  }
+
+  const client = ensureClient();
+  if (!client.connected) {
+    log("Nicht verbunden – PC-Import nicht gesendet.");
+    return;
+  }
+
+  const payload = buildActorImport(actor);
+  const sent = client.send({
+    type: "actorImport",
+    actorId: payload.actorId,
+    sheet: payload.sheet,
+    raw: payload.raw,
+  });
+
+  if (!sent) {
+    log("PC-Import konnte nicht gesendet werden.");
+    return;
+  }
+
+  selectedActorId = actor.id;
+  pcLabel = `${payload.sheet.name} – Stufe ${payload.sheet.level}`;
+  log(`PC-Import gesendet: ${payload.sheet.name}.`);
+  refreshPanel();
+}
+
+function requestCheck(): void {
+  const client = socket;
+  if (!client || !client.connected) {
+    log("Nicht verbunden – Check nicht angefordert.");
+    return;
+  }
+
+  const sent = client.send({
+    type: "requestCheck",
+    kind: "skill",
+    skill: CHECK_SKILL,
+    dc: CHECK_DC,
+  });
+  if (!sent) {
+    log("Check konnte nicht angefordert werden.");
+  }
+}
+
+async function handleRollCheck(message: RollCheckMessage): Promise<void> {
+  const actor = game.actors.get(message.actorId);
+  if (!actor) {
+    log(`Actor ${message.actorId} nicht gefunden – Wurf abgebrochen.`);
+    return;
+  }
+
+  const label = message.skill ?? message.ability ?? "Check";
+  log(`Würfle ${label} gegen SG ${message.dc} …`);
+
+  try {
+    const outcome =
+      message.kind === "skill" && message.skill !== null
+        ? await rollSkillCheck(actor, message.skill, message.dc)
+        : message.ability !== null
+          ? await rollAbilityCheck(actor, message.ability, message.dc)
+          : null;
+
+    if (outcome === null) {
+      log("Ungültige Wurf-Anfrage erhalten.");
+      return;
+    }
+
+    const client = socket;
+    const sent = client?.send({
+      type: "checkResult",
+      requestId: message.requestId,
+      total: outcome.total,
+      die: outcome.die,
+      modifier: outcome.modifier,
+      formula: outcome.formula.slice(0, 200),
+      messageId: outcome.messageId,
+    });
+
+    if (sent !== true) {
+      log("Wurfergebnis konnte nicht an den Server gesendet werden.");
+    }
+  } catch (error) {
+    log(`Wurf fehlgeschlagen: ${error instanceof Error ? error.message : String(error)}`);
+  }
+}
+
+function handleServerMessage(message: ServerMessage): void {
+  switch (message.type) {
+    case "welcome":
+      log(`Angemeldet als ${game.user.name}.`);
+      refreshPanel();
+      return;
+
+    case "notice":
+      log(message.text);
+      return;
+
+    case "postChat":
+      for (const delivery of message.messages) {
+        log(`[${delivery.speaker.alias}] ${stripHtml(delivery.content)}`);
+        void postChatLine(delivery.speaker, delivery.content);
+      }
+      return;
+
+    case "rollCheck":
+      void handleRollCheck(message);
+      return;
+
+    case "pong":
+    case "error":
+      return;
+  }
+}
+
+function stripHtml(value: string): string {
+  return value
+    .replace(/<br\s*\/?>/gi, " ")
+    .replace(/<\/p>/gi, " ")
+    .replace(/<[^>]*>/g, "")
+    .replace(/&lt;/g, "<")
+    .replace(/&gt;/g, ">")
+    .replace(/&quot;/g, '"')
+    .replace(/&#39;/g, "'")
+    .replace(/&amp;/g, "&")
+    .replace(/\s+/g, " ")
+    .trim();
 }
 
 function ensurePanel(): VirtualDmPanel {
@@ -79,12 +241,15 @@ function ensurePanel(): VirtualDmPanel {
       log(`[Du] ${text}`);
       log("Spieleraktionen werden erst in M5 an den Orchestrator angebunden.");
     },
+    importActor,
+    requestCheck,
   });
-  refreshStatus();
+  refreshPanel();
   return panel;
 }
 
 function openPanel(): void {
+  refreshActors();
   const current = ensurePanel();
   if (!current.rendered) {
     void current.render(true);
@@ -117,6 +282,8 @@ Hooks.once("init", () => {
 });
 
 Hooks.once("ready", () => {
+  refreshActors();
+
   const settings = getSettings();
   if (!settings.autoConnect) {
     return;

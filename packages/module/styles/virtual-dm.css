@@ -117,3 +117,27 @@
 .virtual-dm .vdm-input input {
   flex: 1 1 auto;
 }
+
+.virtual-dm .vdm-pc {
+  display: flex;
+  gap: 6px;
+}
+
+.virtual-dm .vdm-pc select {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.virtual-dm .vdm-pc-status {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+}
+
+.virtual-dm .vdm-pc-label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  opacity: 0.85;
+}

@@ -1,16 +1,22 @@
+import type { ActorOption } from "./actor";
 import type { ConnectionState } from "./socket";
 
-export interface PanelStatus {
+export interface PanelView {
   state: ConnectionState;
   detail?: string;
   url: string;
   latencyMs: number | null;
+  actors: ActorOption[];
+  selectedActorId: string;
+  pcLabel: string | null;
 }
 
 export interface PanelHandlers {
   connect(): void;
   disconnect(): void;
   send(text: string): void;
+  importActor(actorId: string): void;
+  requestCheck(): void;
 }
 
 const STATE_LABELS: Record<ConnectionState, string> = {
@@ -27,11 +33,20 @@ interface LogEntry {
   text: string;
 }
 
+const EMPTY_VIEW: PanelView = {
+  state: "disconnected",
+  url: "",
+  latencyMs: null,
+  actors: [],
+  selectedActorId: "",
+  pcLabel: null,
+};
+
 /**
  * The in-Foundry chat panel for the virtual DM.
  *
- * M1 scope: connection status, event log and a connect/disconnect toggle. The
- * input is disabled until player actions are wired to the orchestrator (M5).
+ * M2 scope: connection status, PC import, a server-triggered test check and the
+ * event log. Free-form player actions arrive with the orchestrator (M5).
  */
 export class VirtualDmPanel extends foundry.applications.api.ApplicationV2 {
   static override DEFAULT_OPTIONS = {
@@ -43,12 +58,12 @@ export class VirtualDmPanel extends foundry.applications.api.ApplicationV2 {
       resizable: true,
     },
     position: {
-      width: 460,
-      height: 520,
+      width: 480,
+      height: 580,
     },
   };
 
-  #status: PanelStatus = { state: "disconnected", url: "", latencyMs: null };
+  #view: PanelView = EMPTY_VIEW;
   #log: LogEntry[] = [];
   #handlers: Partial<PanelHandlers> = {};
 
@@ -56,8 +71,8 @@ export class VirtualDmPanel extends foundry.applications.api.ApplicationV2 {
     this.#handlers = handlers;
   }
 
-  updateStatus(status: PanelStatus): void {
-    this.#status = status;
+  update(view: PanelView): void {
+    this.#view = view;
     if (this.rendered) {
       void this.render();
     }
@@ -76,14 +91,28 @@ export class VirtualDmPanel extends foundry.applications.api.ApplicationV2 {
   }
 
   protected override _replaceHTML(result: unknown, content: HTMLElement): void {
-    const previous = content.querySelector<HTMLInputElement>("input[name='action']");
-    const previousValue = previous?.value ?? "";
+    const activeElement = content.ownerDocument.activeElement;
+    const hadFocus = activeElement instanceof HTMLInputElement && content.contains(activeElement);
+
+    const previousInput =
+      content.querySelector<HTMLInputElement>("input[name='action']")?.value ?? "";
+    const previousActor = content.querySelector<HTMLSelectElement>("select[name='actor']")?.value;
 
     content.innerHTML = String(result);
 
-    const next = content.querySelector<HTMLInputElement>("input[name='action']");
-    if (next) {
-      next.value = previousValue;
+    if (previousActor !== undefined && previousActor.length > 0) {
+      const select = content.querySelector<HTMLSelectElement>("select[name='actor']");
+      if (select) {
+        select.value = previousActor;
+      }
+    }
+
+    const nextInput = content.querySelector<HTMLInputElement>("input[name='action']");
+    if (nextInput) {
+      nextInput.value = previousInput;
+      if (hadFocus) {
+        nextInput.focus();
+      }
     }
   }
 
@@ -92,15 +121,25 @@ export class VirtualDmPanel extends foundry.applications.api.ApplicationV2 {
 
     root
       .querySelector<HTMLButtonElement>("[data-vdm-action='connect']")
-      ?.addEventListener("click", () => {
-        this.#handlers.connect?.();
-      });
+      ?.addEventListener("click", () => this.#handlers.connect?.());
 
     root
       .querySelector<HTMLButtonElement>("[data-vdm-action='disconnect']")
+      ?.addEventListener("click", () => this.#handlers.disconnect?.());
+
+    root
+      .querySelector<HTMLButtonElement>("[data-vdm-action='import']")
       ?.addEventListener("click", () => {
-        this.#handlers.disconnect?.();
+        const select = root.querySelector<HTMLSelectElement>("select[name='actor']");
+        const actorId = select?.value ?? "";
+        if (actorId.length > 0) {
+          this.#handlers.importActor?.(actorId);
+        }
       });
+
+    root
+      .querySelector<HTMLButtonElement>("[data-vdm-action='check']")
+      ?.addEventListener("click", () => this.#handlers.requestCheck?.());
 
     root.querySelector<HTMLFormElement>("form.vdm-input")?.addEventListener("submit", (event) => {
       event.preventDefault();
@@ -122,7 +161,7 @@ export class VirtualDmPanel extends foundry.applications.api.ApplicationV2 {
   }
 
   #buildHtml(): string {
-    const { state, detail, url, latencyMs } = this.#status;
+    const { state, detail, url, latencyMs, actors, selectedActorId, pcLabel } = this.#view;
     const active = state !== "disconnected";
     const connected = state === "connected";
     const latency = connected && latencyMs !== null ? `${latencyMs} ms` : "";
@@ -138,6 +177,16 @@ export class VirtualDmPanel extends foundry.applications.api.ApplicationV2 {
       ? `<button type="button" data-vdm-action="disconnect">Trennen</button>`
       : `<button type="button" data-vdm-action="connect">Verbinden</button>`;
 
+    const actorOptions =
+      actors.length > 0
+        ? actors
+            .map(
+              (actor) =>
+                `<option value="${escapeHtml(actor.id)}"${actor.id === selectedActorId ? " selected" : ""}>${escapeHtml(actor.name)}</option>`,
+            )
+            .join("")
+        : `<option value="">Kein Charakter gefunden</option>`;
+
     return `
       <div class="vdm">
         <div class="vdm-header">
@@ -151,12 +200,25 @@ export class VirtualDmPanel extends foundry.applications.api.ApplicationV2 {
           <code>${escapeHtml(url || "keine URL")}</code>
           ${latency ? `<span class="vdm-latency">${latency}</span>` : ""}
         </div>
+        <div class="vdm-pc">
+          <select name="actor" ${connected ? "" : "disabled"}>${actorOptions}</select>
+          <button type="button" data-vdm-action="import" ${
+            connected && actors.length > 0 ? "" : "disabled"
+          }>PC importieren</button>
+        </div>
+        <div class="vdm-pc-status">
+          <span class="vdm-pc-label">${pcLabel ? escapeHtml(pcLabel) : "Kein PC importiert"}</span>
+          <span class="vdm-spacer"></span>
+          <button type="button" data-vdm-action="check" ${
+            connected && pcLabel ? "" : "disabled"
+          }>Check testen</button>
+        </div>
         <ol class="vdm-log">${logItems}</ol>
         <form class="vdm-input">
           <input
             type="text"
             name="action"
-            placeholder="Was tust du?"
+            placeholder="${connected ? "Was tust du?" : "Erst verbinden …"}"
             autocomplete="off"
             ${connected ? "" : "disabled"}
           />
