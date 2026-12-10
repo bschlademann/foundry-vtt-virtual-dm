@@ -1,0 +1,18 @@
+{
+  "id": "virtual-dm",
+  "title": "Virtual DM",
+  "description": "A virtual Dungeon Master that runs scenes from Markdown adventures and embodies NPCs with OGAS, knowledge and relationships.",
+  "version": "0.1.0",
+  "compatibility": {
+    "minimum": "14",
+    "verified": "14"
+  },
+  "authors": [
+    {
+      "name": "Benni"
+    }
+  ],
+  "esmodules": ["dist/main.js"],
+  "socket": false,
+  "system": ["dnd5e"]
+}
