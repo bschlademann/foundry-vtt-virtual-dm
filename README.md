@@ -81,9 +81,30 @@ Pro Check entstehen genau zwei Chat-Nachrichten: die dnd5e-Würfelkarte und die
 alter Modulstand im Speicher – Foundry neu laden (F5), notfalls komplett neu
 starten.
 
+### M3-Smoke-Test (Big Pickle und Turn-JSON)
+
+Der OpenCode-Adapter nutzt die lokale v2-HTTP-API des OpenCode-Dienstes
+(`/api/experimental/generate/text`) mit Basic Auth. Ohne `OPENCODE_URL` fragt der
+Server `opencode service status` und liest das Passwort aus
+`~/.config/opencode/service.json`. Der Dienst löst Modelle pro Projektordner auf,
+deshalb sendet der Adapter `x-opencode-directory` (Default: Arbeitsverzeichnis,
+überschreibbar mit `OPENCODE_DIRECTORY`).
+
+```bash
+pnpm --filter @virtual-dm/server smoke
+```
+
+Der Befehl macht einen echten Modell-Call, validiert die Antwort gegen den
+Turn-Contract und gibt Turn plus Rohantwort aus. Bei ungültigem JSON gibt es
+einen Retry mit Fehlermeldung, danach einen sicheren Fallback-Turn. Ist die
+Free-Quote des Modells erschöpft, endet der Test mit `LLM rate_limit` und der
+verbleibenden Wartezeit; das ist kein Codefehler.
+
 ## Status
 
 Aktuell: **M0–M2** abgeschlossen und in der Foundry-Desktop-App abgenommen
 (PC-Import über `actor.toObject()`, normalisierte Charakter-Sicht,
 server-getriggerter Skill-Check mit genau einer dnd5e-Würfelkarte, DM-Auswertung
-im Chat). Nächster Schritt: M3 (Big-Pickle-Adapter + Turn-JSON).
+im Chat). **M3** ist implementiert (Turn-Vertrag, Adapter für Mock/OpenCode/
+OpenAI-kompatibel, Retry + Fallback, Smoke-Test); der echte Big-Pickle-Call
+wartet noch auf freie Free-Quote.

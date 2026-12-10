@@ -238,7 +238,7 @@ So können NPCs irren oder lügen, ohne die objektive Wahrheit zu verlieren.
   "check": {
     "actorId": "pc-aelin",
     "type": "skill",
-    "skill": "intimidation",
+    "skill": "itm",
     "dc": 14,
     "reason": "Brok einschüchtern"
   },
@@ -266,6 +266,7 @@ So können NPCs irren oder lügen, ohne die objektive Wahrheit zu verlieren.
 ```
 
 - Zod-validiert.
+- Skill- und Attribut-Keys folgen dem Wire-Protokoll (`itm`, `prc`, `str`, …), nicht freien englischen Namen.
 - Bei ungültigem JSON: ein Retry mit Fehlermeldung, danach kontrollierter Fallback.
 - `check` ist optional.
 - `state` ist optional, aber strikt validiert.
@@ -612,7 +613,10 @@ BASE_URL=http://127.0.0.1:11434/v1
 M2 und M3 sind die größten technischen Risiken und laufen bewusst früh, teilweise parallel.
 
 **Stand:** M0–M2 umgesetzt und im Foundry abgenommen (PC-Import, server-getriggerter
-Check mit genau einer dnd5e-Würfelkarte, DM-Auswertung im Chat). Nächster Schritt: M3.
+Check mit genau einer dnd5e-Würfelkarte, DM-Auswertung im Chat). M3 ist
+implementiert (Turn-Contract, Mock-/OpenCode-/OpenAI-kompatibler Adapter,
+Retry + Fallback, Smoke-Test); der echte Big-Pickle-Call wartet noch auf freie
+Free-Quote.
 
 ---
 
@@ -649,7 +653,7 @@ Check mit genau einer dnd5e-Würfelkarte, DM-Auswertung im Chat). Nächster Schr
 ## 15. Offene technische Punkte
 
 - Genaue dnd5e-5.x-Roll-API für Skill-Checks mit DC und Chat-Karte.
-- Ob `@opencode/sdk` unter Node oder nur unter Bun läuft.
+- ~~Ob `@opencode/sdk` unter Node oder nur unter Bun läuft.~~ Geklärt: kein SDK nötig; die v2-HTTP-API (`/api/experimental/generate/text`, Basic Auth, `x-opencode-directory`) reicht für den Adapter.
 - Ob Big-Pickle-Free-Calls über SDK/Server zuverlässig und rate-limit-konform sind.
 - Ob das Foundry-Panel als ApplicationV2 oder als Chat-Erweiterung besser passt.
 - Ob die Foundry-Desktop-App die Welt über HTTP oder HTTPS lädt und ob `ws://127.0.0.1` im Electron-Renderer erlaubt ist.
