@@ -76,10 +76,14 @@ und unter _Einstellungen → Moduleinstellungen → Virtual DM_ die Server-URL
 Das Modul liest in M2 ausschließlich (kein Schreiben auf HP, Zustände oder
 Inventar) und darf nur würfeln.
 
+Pro Check entstehen genau zwei Chat-Nachrichten: die dnd5e-Würfelkarte und die
+„Spielleiter“-Auswertung. Erscheint ein zweiter `1d20 + X`-Wurf, läuft noch ein
+alter Modulstand im Speicher – Foundry neu laden (F5), notfalls komplett neu
+starten.
+
 ## Status
 
-Aktuell: **M0** und **M1** abgeschlossen, **M2** implementiert (PC-Import über
-`actor.toObject()`, normalisierte Charakter-Sicht, server-getriggerter Skill-Check
-mit Foundry-Wurf, Würfelkarte und Chat-Ausgabe) – Verifikation in der
-Foundry-Desktop-App steht aus. Nächste Schritte: M2 im Foundry abnehmen, danach
-M3 (Big-Pickle-Adapter + Turn-JSON).
+Aktuell: **M0–M2** abgeschlossen und in der Foundry-Desktop-App abgenommen
+(PC-Import über `actor.toObject()`, normalisierte Charakter-Sicht,
+server-getriggerter Skill-Check mit genau einer dnd5e-Würfelkarte, DM-Auswertung
+im Chat). Nächster Schritt: M3 (Big-Pickle-Adapter + Turn-JSON).

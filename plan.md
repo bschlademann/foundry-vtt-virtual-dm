@@ -407,6 +407,10 @@ Ohne Check: nur ein LLM-Call.
   - Ergebnis als Chat-Karte.
   - JSON an den Server.
   - Die genaue Roll-API wird im Spike M2 verifiziert.
+  - Verifiziert in M2 (dnd5e 5.3.3): `actor.rollSkill(config, { configure: false }, { create: true })`
+    gibt ein `D20Roll[]` zurück und postet die Karte selbst; das Ergebnis wird aus
+    dem Roll gelesen (d20-Augen, `total`, `parent.id`). Ersatzwurf nur, wenn
+    Foundry gar nichts gepostet hat.
 - **Chat:**
   - `ChatMessage.create` mit `speaker.alias`, `speaker.actor`, `speaker.img`.
   - Narration als „DM", Dialog als jeweiliger NPC.
@@ -606,6 +610,9 @@ BASE_URL=http://127.0.0.1:11434/v1
 | M8 | Taverne-Abnahme + Doku | alle 8 Kriterien erfüllt |
 
 M2 und M3 sind die größten technischen Risiken und laufen bewusst früh, teilweise parallel.
+
+**Stand:** M0–M2 umgesetzt und im Foundry abgenommen (PC-Import, server-getriggerter
+Check mit genau einer dnd5e-Würfelkarte, DM-Auswertung im Chat). Nächster Schritt: M3.
 
 ---
 
