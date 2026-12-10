@@ -63,8 +63,23 @@ Danach Foundry starten, das Modul **Virtual DM** in einer D&D-5e-Welt aktivieren
 und unter _Einstellungen → Moduleinstellungen → Virtual DM_ die Server-URL
 (`ws://127.0.0.1:8787`) und den Token eintragen.
 
+### M2 ausprobieren (PC-Import und Probe-Wurf)
+
+1. Server starten (`pnpm dev:server`) und Foundry verbinden (`Alt+V`).
+2. Im Panel einen Charakter auswählen und **PC importieren** klicken. Der Server
+   bestätigt mit Name, Stufe, TP und RK.
+3. **Check testen** schickt eine Wurf-Anfrage an den Server. Der Server klemmt den
+   SG auf 5–30, das Modul würfelt über die dnd5e-API, postet die Würfelkarte in
+   den Foundry-Chat und meldet nur das Ergebnis zurück. Der Server leitet daraus
+   Erfolg/Misserfolg ab und postet die Auswertung als „Spielleiter“.
+
+Das Modul liest in M2 ausschließlich (kein Schreiben auf HP, Zustände oder
+Inventar) und darf nur würfeln.
+
 ## Status
 
-Aktuell: **M0** abgeschlossen, **M1** implementiert (Panel, WebSocket-Bridge,
-Token-Handshake, Reconnect) – Verifikation in der Foundry-Desktop-App steht aus.
-Nächste Schritte: M1 im Foundry abnehmen, danach M2 (PC-Import, Checks, Chat).
+Aktuell: **M0** und **M1** abgeschlossen, **M2** implementiert (PC-Import über
+`actor.toObject()`, normalisierte Charakter-Sicht, server-getriggerter Skill-Check
+mit Foundry-Wurf, Würfelkarte und Chat-Ausgabe) – Verifikation in der
+Foundry-Desktop-App steht aus. Nächste Schritte: M2 im Foundry abnehmen, danach
+M3 (Big-Pickle-Adapter + Turn-JSON).
