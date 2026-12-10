@@ -83,28 +83,33 @@ starten.
 
 ### M3-Smoke-Test (Big Pickle und Turn-JSON)
 
-Der OpenCode-Adapter nutzt die lokale v2-HTTP-API des OpenCode-Dienstes
-(`/api/experimental/generate/text`) mit Basic Auth. Ohne `OPENCODE_URL` fragt der
-Server `opencode service status` und liest das Passwort aus
-`~/.config/opencode/service.json`. Der Dienst löst Modelle pro Projektordner auf,
-deshalb sendet der Adapter `x-opencode-directory` (Default: Arbeitsverzeichnis,
-überschreibbar mit `OPENCODE_DIRECTORY`).
+Der OpenCode-Adapter läuft standardmäßig über den **Session-Pfad** des lokalen
+OpenCode-Dienstes: Er legt einmalig eine eigene DM-Session an
+(`POST /api/session`) und generiert jeden Turn über
+`POST /api/session/{id}/generate`. Der Call ist transient und verändert keine
+Session-Historie. Der stateless Endpoint `/api/experimental/generate/text`
+unterliegt dem Free-API-Limit des Dienstes (HTTP 429) und ist nur noch per
+`OPENCODE_MODE=generate` aktiv.
+
+Ohne `OPENCODE_URL` fragt der Server `opencode service status` und liest das
+Passwort aus `~/.config/opencode/service.json`. Der Dienst löst Modelle pro
+Projektordner auf, deshalb sendet der Adapter `x-opencode-directory`
+(Default: Arbeitsverzeichnis, überschreibbar mit `OPENCODE_DIRECTORY`).
 
 ```bash
 pnpm --filter @virtual-dm/server smoke
 ```
 
 Der Befehl macht einen echten Modell-Call, validiert die Antwort gegen den
-Turn-Contract und gibt Turn plus Rohantwort aus. Bei ungültigem JSON gibt es
-einen Retry mit Fehlermeldung, danach einen sicheren Fallback-Turn. Ist die
-Free-Quote des Modells erschöpft, endet der Test mit `LLM rate_limit` und der
-verbleibenden Wartezeit; das ist kein Codefehler.
+Turn-Contract und gibt Turn, Usage und Rohantwort aus. Bei ungültigem JSON gibt
+es einen Retry mit Fehlermeldung, danach einen sicheren Fallback-Turn. Ein
+`LLM rate_limit` im Generate-Modus ist kein Codefehler, sondern die Free-Quote
+des Endpoints.
 
 ## Status
 
-Aktuell: **M0–M2** abgeschlossen und in der Foundry-Desktop-App abgenommen
-(PC-Import über `actor.toObject()`, normalisierte Charakter-Sicht,
+Aktuell: **M0–M3** abgeschlossen. M1/M2 sind in der Foundry-Desktop-App
+abgenommen (PC-Import über `actor.toObject()`, normalisierte Charakter-Sicht,
 server-getriggerter Skill-Check mit genau einer dnd5e-Würfelkarte, DM-Auswertung
-im Chat). **M3** ist implementiert (Turn-Vertrag, Adapter für Mock/OpenCode/
-OpenAI-kompatibel, Retry + Fallback, Smoke-Test); der echte Big-Pickle-Call
-wartet noch auf freie Free-Quote.
+im Chat). **M3** ist verifiziert: Ein echter Big-Pickle-Call über den
+Session-Adapter liefert ein valides Turn-JSON (`fallback: false`, 1 Versuch).

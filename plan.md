@@ -96,6 +96,14 @@ Jeder NPC braucht vier Pflichtfelder:
 
 ## 4. Datenmodell
 
+**Grundsatz: Daten lokal, Kontext auf Abruf.** NPC-Dossiers, Beziehungen,
+Fakten und Historie sind der Speicher der Kampagne und liegen vollständig auf
+der Platte. Pro Turn bekommt das Modell nur den Ausschnitt, der für die aktuelle
+Szene relevant ist. Nichts bleibt „nur im Kontext“: Was das Modell wissen soll,
+wird aus lokalen Daten ausgewählt und bei Bedarf nachgeladen. Das hält Prompts
+klein, macht Wissen prüfbar und erlaubt später Retrieval (Szenenbezug, Tags,
+Beziehungen) statt alles dauerhaft mitzuschleppen.
+
 ### 4.1 Kampagne
 
 ```json
@@ -378,6 +386,12 @@ Der Mini-Parser nutzt `gray-matter` für Frontmatter und einen einfachen Scanner
 
 Ohne Check: nur ein LLM-Call.
 
+**Kontext ist ein Fenster, kein Speicher.** Der Context-Builder liest NPCs,
+Beziehungen und Fakten aus den lokalen Kampagnendaten und nimmt nur auf, was für
+diese Szene und diese Aktion gebraucht wird. Die Historie bleibt auf die letzten
+6–10 Turns begrenzt; ältere Ereignisse werden zusammengefasst oder als Fakten
+persistiert und später gezielt nachgeladen.
+
 **Harte Regeln:**
 
 - Das Modell würfelt nie selbst.
@@ -456,8 +470,17 @@ Foundry läuft als **Desktop-App (Electron)**. Das Modul wird trotzdem im eingeb
 ### 8.2 LLM-Adapter
 
 - `MockAdapter` – scripted, für Tests und Offline-Entwicklung.
-- `OpenCodeAdapter` – Big Pickle über `@opencode/sdk` oder lokalen OpenCode-Server.
+- `OpenCodeSessionAdapter` – **Default** für Big Pickle. Legt eine eigene
+  Session im lokalen OpenCode-Dienst an (`POST /api/session`) und generiert pro
+  Turn über `POST /api/session/{id}/generate`. Der Call ist transient und
+  verändert die Session-Historie nicht.
+- `OpenCodeAdapter` – stateless über `/api/experimental/generate/text`. Bleibt
+  per `OPENCODE_MODE=generate` verfügbar, unterliegt aber dem Free-API-Limit des
+  Dienstes (HTTP 429).
 - `OpenAICompatibleAdapter` – Ollama, OpenRouter, andere Endpunkte.
+
+Beide OpenCode-Adapter teilen sich Discovery, Basic Auth,
+`x-opencode-directory`, Timeout und Fehler-Mapping.
 
 Der Adapter bekommt:
 
@@ -484,6 +507,14 @@ Sprachpolitik:
 - Instruktionen auf Englisch (bessere Befolgung durch viele Modelle).
 - Ausgabe auf Deutsch.
 - Englische D&D-Regelbegriffe sind erlaubt.
+
+Kontextbudget:
+
+- Lokale Daten sind die Quelle der Wahrheit; der Prompt enthält nur die für
+  diese Szene ausgewählten NPCs, Beziehungen und Fakten.
+- NPC-Dossiers und Fakten werden bei Bedarf nachgeladen (Szenenbezug, IDs aus
+  der Spieleraktion), nicht dauerhaft mitgeführt.
+- Die Historie ist ein Fenster (6–10 Turns), kein Archiv.
 
 ### 8.4 Sicherheit
 
@@ -612,11 +643,11 @@ BASE_URL=http://127.0.0.1:11434/v1
 
 M2 und M3 sind die größten technischen Risiken und laufen bewusst früh, teilweise parallel.
 
-**Stand:** M0–M2 umgesetzt und im Foundry abgenommen (PC-Import, server-getriggerter
-Check mit genau einer dnd5e-Würfelkarte, DM-Auswertung im Chat). M3 ist
-implementiert (Turn-Contract, Mock-/OpenCode-/OpenAI-kompatibler Adapter,
-Retry + Fallback, Smoke-Test); der echte Big-Pickle-Call wartet noch auf freie
-Free-Quote.
+**Stand:** M0–M3 umgesetzt. M1/M2 sind im Foundry abgenommen (Panel,
+PC-Import, server-getriggerter Check mit genau einer dnd5e-Würfelkarte,
+DM-Auswertung im Chat). M3 ist verifiziert: Ein echter Big-Pickle-Call über den
+Session-Adapter liefert ein valides Turn-JSON (`fallback: false`, 1 Versuch).
+Nächster Schritt: M4 (Schemas, Store, Markdown-Parser).
 
 ---
 
@@ -625,7 +656,7 @@ Free-Quote.
 | Risiko | Gegenmaßnahme |
 |---|---|
 | Big Pickle ist „free for a limited time" und darf Daten zum Training nutzen | Adapter austauschbar; Zero-Retention-Fallback; Kampagnentext ggf. schwärzen |
-| Kostenlose Modelle ggf. nur über OpenCode erreichbar | M3 verifiziert SDK/Server-Weg; sonst OpenAI-kompatibler Adapter |
+| Kostenlose Modelle ggf. nur über OpenCode erreichbar, mit Free-API-Limit | Session-Endpoint des lokalen Dienstes als Default; Adapter austauschbar, Ollama-Fallback |
 | Foundry-v14-/dnd5e-Roll-API ändert sich | M2-Spike, nur Public API, Fallback auf generischen d20+Modifier |
 | Foundry-Desktop-App (Electron) blockiert `ws://` bei HTTPS-Welt | Spike M1 prüft die Verbindung; sonst DM-Server auf `wss://` (TLS) umstellen |
 | Foundry-Desktop-App muss offen bleiben | für Solo-MVP akzeptiert, dokumentiert |
@@ -652,9 +683,10 @@ Free-Quote.
 
 ## 15. Offene technische Punkte
 
-- Genaue dnd5e-5.x-Roll-API für Skill-Checks mit DC und Chat-Karte.
+- ~~Genaue dnd5e-5.x-Roll-API für Skill-Checks mit DC und Chat-Karte.~~ Geklärt in M2: `rollSkill`/`rollAbility` liefern ein Array, posten die Karte selbst; der Extractor liest Ergebnis und Nachricht.
 - ~~Ob `@opencode/sdk` unter Node oder nur unter Bun läuft.~~ Geklärt: kein SDK nötig; die v2-HTTP-API (`/api/experimental/generate/text`, Basic Auth, `x-opencode-directory`) reicht für den Adapter.
-- Ob Big-Pickle-Free-Calls über SDK/Server zuverlässig und rate-limit-konform sind.
+- ~~Ob Big-Pickle-Free-Calls über SDK/Server zuverlässig und rate-limit-konform sind.~~ Geklärt: `/api/experimental/generate/text` unterliegt dem Free-API-Limit (429). `/api/session/{id}/generate` funktioniert und ist der Default.
+- Ob `session.generate` langfristig stabil bleibt (experimentelle API) und ob OpenCode das Free-Limit später auch auf Sessions ausdehnt.
 - Ob das Foundry-Panel als ApplicationV2 oder als Chat-Erweiterung besser passt.
 - Ob die Foundry-Desktop-App die Welt über HTTP oder HTTPS lädt und ob `ws://127.0.0.1` im Electron-Renderer erlaubt ist.
 - Exakter User-Data-Pfad der Desktop-App für die Modul-Installation.
