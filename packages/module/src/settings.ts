@@ -38,8 +38,8 @@ export function registerSettings(): void {
 
 export function getSettings(): ModuleSettings {
   return {
-    serverUrl: String(game.settings.get(MODULE_ID, "serverUrl") ?? ""),
-    token: String(game.settings.get(MODULE_ID, "token") ?? ""),
+    serverUrl: String(game.settings.get(MODULE_ID, "serverUrl") ?? "").trim(),
+    token: String(game.settings.get(MODULE_ID, "token") ?? "").trim(),
     autoConnect: Boolean(game.settings.get(MODULE_ID, "autoConnect")),
   };
 }

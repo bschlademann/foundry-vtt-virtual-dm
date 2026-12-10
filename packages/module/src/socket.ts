@@ -80,6 +80,16 @@ export class VirtualDmSocket {
   }
 
   #open(): void {
+    const token = this.#options.token.trim();
+    if (token.length === 0) {
+      this.#running = false;
+      this.#setState("disconnected", "Kein Token gesetzt");
+      this.#options.handlers.onLog(
+        "Kein Token gesetzt. Bitte in den Moduleinstellungen eintragen und speichern.",
+      );
+      return;
+    }
+
     this.#setState(this.#attempt === 0 ? "connecting" : "reconnecting");
     this.#options.handlers.onLog(`Verbinde mit ${this.#options.url} …`);
 
@@ -107,7 +117,7 @@ export class VirtualDmSocket {
       this.#send({
         type: "hello",
         protocol: PROTOCOL_VERSION,
-        token: this.#options.token,
+        token,
         client: this.#options.client,
       });
     };
