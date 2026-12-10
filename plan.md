@@ -1,0 +1,651 @@
+# Virtual DM für Foundry VTT – Plan
+
+**Status:** v1.1, entschieden (Foundry Desktop-App präzisiert)  
+**Datum:** 2026-12-10  
+**Ziel:** Ein virtueller DM für Foundry VTT v14 + D&D 5e, der eine Szene end-to-end leitet, NPCs mit OGAS und Gedächtnis verkörpert und Würfe in Foundry ausführt.
+
+---
+
+## 1. Leitentscheidungen
+
+| Bereich | Entscheidung |
+|---|---|
+| System | Foundry VTT **14.371** + **D&D 5e (5.x)** |
+| Architektur | Foundry-Modul als Brücke + externer lokaler Server |
+| KI | **Big Pickle** via OpenCode SDK/Server, Adapter austauschbar |
+| MVP | **Eine Szene end-to-end** (Taverne), **ein PC** |
+| Spielerzahl | **Solo** – Foundry-Desktop-App ist GM und Spieler |
+| Eingabe | Eigenes Chat-Panel im Modul |
+| Ausgabe | Panel **und** Foundry-Chat (Sprecher = NPC/GM) |
+| Sheet-Zugriff | **Nur lesen + würfeln** |
+| Persistenz | JSON im Kampagnenordner |
+| Sprache | Deutsch, englische Regelbegriffe erlaubt |
+| NPCs | **OGAS** Pflicht, gerichtete Beziehungen, Fakten + Überzeugungen |
+| Abenteuer | **Markdown + Mini-Parser** |
+| Versionierung | **Git**, atomare Commits, **Conventional Commits** |
+
+### OGAS
+
+Jeder NPC braucht vier Pflichtfelder:
+
+- **Occupation** – Was tut die Person standardmäßig?
+- **Goal** – Welches Ziel verfolgt sie, auch über die Occupation hinaus?
+- **Attitude** – Wie verhält sie sich, wenn weder Occupation noch Goal sie lenken?
+- **Stake** – Wie stark weicht sie von den drei anderen Faktoren ab, wenn etwas auf dem Spiel steht?
+
+---
+
+## 2. Ziele und Nicht-Ziele
+
+### Ziele (MVP)
+
+- Einen D&D-5e-Charakter aus Foundry importieren.
+- Eine vorbereitete Szene aus Markdown laden und spielen.
+- NPCs mit OGAS, Beziehungen und Wissen glaubwürdig verkörpern.
+- Spieleraktionen über ein eigenes Panel entgegennehmen.
+- Notwendige Würfe **in Foundry** ausführen und Ergebnisse in die Narration einbinden.
+- Narration und Dialoge im Panel **und** im Foundry-Chat ausgeben.
+- Zustände (Affinität, Wissen) persistent speichern.
+
+### Nicht-Ziele (MVP)
+
+- Mehrere Szenen oder Szenenübergänge.
+- Vollständiger Abenteuer-Parser für beliebige Markdown-Abenteuer.
+- Schreibzugriff auf Charakterbögen (HP, Zustände, Inventar).
+- Kampf mit Initiative, Trefferpunkten und Gegnern.
+- Mehrere Spieler oder Remote-Clients.
+- Voice, Bilder, Embeddings/Retrieval.
+- Verteilung als öffentliches Foundry-Modul.
+
+---
+
+## 3. Architektur
+
+```text
+┌──────────────────────────────────────────────┐
+│ Foundry VTT v14 Desktop-App (Electron, Solo) │
+│  virtual-dm Modul                            │
+│   • Chat-Panel (ApplicationV2)               │
+│   • Actor-Import (PC)                        │
+│   • Würfe ausführen (dnd5e / Roll)           │
+│   • ChatMessage posten (Sprecher = NPC/GM)   │
+└──────────────────┬───────────────────────────┘
+                   │ WebSocket 127.0.0.1 + Token
+┌──────────────────▼───────────────────────────┐
+│ Virtual-DM Server (Node/Bun + TypeScript)    │
+│   • WS-Hub & Command-Handler                 │
+│   • Orchestrator (Turn-Loop)                 │
+│   • Context-Builder                          │
+│   • LLM-Adapter (Mock/OpenCode/OpenAI-kompat.)│
+│   • Campaign-Store (JSON) + Markdown-Parser  │
+└──────────────────┬───────────────────────────┘
+                   │ OpenCode SDK / API
+             Big Pickle (kostenlos)
+```
+
+**Prinzip:** Der Server entscheidet über Regeln, Würfe und State. Das Modell formuliert Prosa und schlägt Checks vor. Das Modul führt Foundry-Aktionen aus und zeigt Texte an.
+
+**Warum externer Server?**
+
+- KI-Aufrufe und Keys bleiben aus dem Foundry-Client (Electron-Renderer).
+- Orchestrierung, Parser und State sind in normalem TypeScript testbar.
+- Später sind weitere Clients (Web, Discord) möglich.
+- Das Foundry-Modul bleibt dünn und wartbar.
+
+---
+
+## 4. Datenmodell
+
+### 4.1 Kampagne
+
+```json
+{
+  "schemaVersion": 1,
+  "id": "fluesterwald",
+  "name": "Der Flüsterwald",
+  "system": "dnd5e",
+  "systemVersion": "5.x",
+  "foundryVersion": "14.371",
+  "currentSceneId": "taverne",
+  "createdAt": "2026-12-10T18:00:00Z"
+}
+```
+
+### 4.2 Spielercharakter (PC)
+
+Aus Foundry importiert:
+
+- `foundryActorId`
+- `importedAt`
+- `foundryVersion`
+- `raw` – vollständiges `actor.toObject()` für Re-Imports
+- `sheet` – normalisierte Sicht für Prompts:
+  - Name, Bild, Level, Klasse, Spezies
+  - HP, AC, Attribute, Rettungswürfe
+  - Skills und Übungen
+  - relevante Items/Ausrüstung
+
+Der Prompt bekommt nur `sheet`, nie das rohe Foundry-Objekt.
+
+### 4.3 NPC
+
+```json
+{
+  "id": "brok",
+  "name": "Brok",
+  "img": "assets/brok.webp",
+  "foundryActorId": null,
+  "ogas": {
+    "occupation": "Söldner, angeheuert als Karawanenwache",
+    "goal": "Schulden bei der Wirtin begleichen und neue Arbeit finden",
+    "attitude": "Mürrisch, misstrauisch; wird laut, wenn er sich bedrängt fühlt",
+    "stake": "Verliert er sein Gesicht vor den Gästen, wird er handgreiflich"
+  },
+  "secrets": ["Hat die Karawane selbst verraten"],
+  "locationId": "taverne",
+  "present": true
+}
+```
+
+### 4.4 Beziehung (gerichtet)
+
+```json
+{
+  "fromId": "brok",
+  "toId": "pc-aelin",
+  "affinity": -2,
+  "kind": "rivalry",
+  "label": "hält sie für eine Stadtwache",
+  "notes": "Wurde von ihr vor der Wirtin bloßgestellt",
+  "history": [
+    {
+      "delta": -2,
+      "reason": "Vor der Wirtin gedemütigt",
+      "at": "2026-12-10T19:12:00Z"
+    }
+  ]
+}
+```
+
+Regeln:
+
+- **Affinität:** −10 … +10, Default 0.
+- **Beziehungstyp:** getrennt von der Affinität.
+  - `kind`: `kinship`, `employment`, `debt`, `rivalry`, `romance`, `other`
+  - `label`: freier Text, z. B. „Vater", „Arbeitgeber", „schuldet Geld"
+- **Gerichtet:** Brok → Aelin ist nicht dasselbe wie Aelin → Brok.
+- Für gegenseitige Beziehungen werden zwei Kanten angelegt.
+- `history` dient der Nachvollziehbarkeit von Änderungen.
+- Jeder NPC hat eine Liste der Personen, die er kennt – die „Liste mit NPCs, die sie kennen".
+
+### 4.5 Fakten und Wissen
+
+**Fakt (kampagnenweit):**
+
+```json
+{
+  "id": "karawane-ziel",
+  "text": "Die Karawane wollte nach Thornwald.",
+  "truth": true,
+  "secret": true
+}
+```
+
+**Wissen eines NPCs:**
+
+```json
+{
+  "npcId": "brok",
+  "factId": "karawane-ziel",
+  "state": "knows",
+  "source": "selbst gesehen"
+}
+```
+
+Zustände:
+
+- `knows` – weiß es und glaubt, dass es wahr ist
+- `believes` – glaubt etwas Falsches
+- `suspects` – ahnt es, ist unsicher
+- `unaware` – weiß nichts davon
+
+So können NPCs irren oder lügen, ohne die objektive Wahrheit zu verlieren.
+
+### 4.6 Szene
+
+```json
+{
+  "id": "taverne",
+  "name": "Taverne „Zum Grünen Drachen“",
+  "location": "Gasthaus am Waldrand",
+  "objective": "Finde heraus, wohin die Karawane wollte.",
+  "mood": "Rauchig, angespannt, Regen gegen die Fenster.",
+  "description": "Der Regen prasselt gegen die Butzenscheiben...",
+  "presentNpcIds": ["brok", "mara", "vael"],
+  "secrets": ["Vael ist ein Spitzel der Waldräuber"],
+  "ended": false
+}
+```
+
+### 4.7 LLM-Turn-Contract
+
+```json
+{
+  "narration": "Brok mustert dich von oben bis unten.",
+  "dialogue": [
+    { "npcId": "brok", "text": "Was willst du, Stadtwache?" }
+  ],
+  "check": {
+    "actorId": "pc-aelin",
+    "type": "skill",
+    "skill": "intimidation",
+    "dc": 14,
+    "reason": "Brok einschüchtern"
+  },
+  "state": {
+    "affinity": [
+      {
+        "fromId": "brok",
+        "toId": "pc-aelin",
+        "delta": -1,
+        "reason": "Fühlt sich bedroht"
+      }
+    ],
+    "knowledge": [
+      {
+        "npcId": "brok",
+        "factId": "karawane-ziel",
+        "state": "suspects"
+      }
+    ]
+  },
+  "scene": {
+    "ended": false
+  }
+}
+```
+
+- Zod-validiert.
+- Bei ungültigem JSON: ein Retry mit Fehlermeldung, danach kontrollierter Fallback.
+- `check` ist optional.
+- `state` ist optional, aber strikt validiert.
+- IDs müssen auf bekannte Entitäten verweisen.
+
+---
+
+## 5. Abenteuer-Markdown
+
+### 5.1 Zielformat
+
+````markdown
+---
+format: virtual-dm-adventure
+version: 1
+title: "Der Flüsterwald"
+system: dnd5e
+language: de
+start: taverne
+---
+
+# Taverne „Zum Grünen Drachen“
+
+```yaml
+type: scene
+id: taverne
+objective: "Finde heraus, wohin die Karawane wollte."
+mood: "Rauchig, angespannt, Regen gegen die Fenster."
+present: [brok, mara, vael]
+```
+
+Der Regen prasselt gegen die Butzenscheiben. Hinter dem Tresen...
+
+## NPC: Brok
+
+```yaml
+type: npc
+id: brok
+ogas:
+  occupation: "Söldner, angeheuert als Karawanenwache"
+  goal: "Schulden bei der Wirtin begleichen"
+  attitude: "Mürrisch, misstrauisch, laut wenn bedrängt"
+  stake: "Gesichtsverlust vor den Gästen"
+knowledge:
+  - fact: karawane-ziel
+    state: knows
+relationships:
+  - to: pc
+    affinity: -2
+    kind: rivalry
+    label: "hält den SC für eine Stadtwache"
+secrets:
+  - "Hat die Karawane verraten."
+```
+
+Brok sitzt mit dem Rücken zur Wand, die Hand am Krug.
+
+## Fakten
+
+```yaml
+type: facts
+items:
+  - id: karawane-ziel
+    text: "Die Karawane wollte nach Thornwald."
+    truth: true
+    secret: true
+```
+````
+
+### 5.2 Parser-Regeln
+
+Der Mini-Parser nutzt `gray-matter` für Frontmatter und einen einfachen Scanner für Überschriften und YAML-Blöcke. Kein vollständiger Markdown-AST.
+
+1. YAML-Frontmatter → Abenteuer-Metadaten.
+2. `#` → Szene; der folgende YAML-Block muss `type: scene` haben.
+3. `##` → Entität; der folgende YAML-Block hat `type: npc | location | check | facts`.
+4. Prosa nach dem YAML-Block → Beschreibung/Vorlesetext.
+5. `pc` ist ein Platzhalter und wird beim Szenenstart auf den importierten SC aufgelöst.
+6. Nach dem Parsen werden Referenzen validiert:
+   - `present` → bekannte NPC-IDs
+   - `to` → bekannte PC-/NPC-IDs
+   - `fact` → bekannte Fakt-IDs
+7. Unbekannte Felder → Warnung.
+8. Unbekannte Typen → übersprungen, mit Warnung.
+9. `version` ermöglicht Migrationen.
+10. Der Parser ist Foundry-unabhängig und wird gegen die Taverne getestet.
+
+---
+
+## 6. Turn-Loop
+
+1. Spieler tippt eine Aktion ins Panel.
+2. Modul sendet `playerAction` per WebSocket.
+3. Server baut den Kontext:
+   - Szene und Ziel
+   - anwesende NPCs inkl. OGAS
+   - Beziehungen der anwesenden NPCs zum SC
+   - relevantes Wissen und Geheimnisse
+   - letzte 6–10 Turns
+4. **LLM-Call #1** → strukturierte Antwort.
+5. Wenn `check` gesetzt ist:
+   - Server sendet `rollCheck` ans Modul.
+   - Modul würfelt über die Foundry-/dnd5e-API.
+   - Modul postet eine Würfelkarte in den Foundry-Chat.
+   - Modul sendet das Ergebnis zurück.
+6. **LLM-Call #2** mit dem Wurfergebnis → finale Narration/Dialog + State-Updates.
+7. Server validiert, wendet State an und persistiert.
+8. Modul zeigt die Antwort im Panel und postet sie als Foundry-Chatnachricht mit korrektem Sprecher.
+
+Ohne Check: nur ein LLM-Call.
+
+**Harte Regeln:**
+
+- Das Modell würfelt nie selbst.
+- Das Modell erfindet keine Wurfergebnisse.
+- Das Modell darf Checks nur vorschlagen.
+- Der Server prüft die Skill-Whitelist und klemmt DC auf 5–30.
+- Geheimnisse werden nur preisgegeben, wenn die Szene es erlaubt.
+
+---
+
+## 7. Foundry-Modul
+
+- Manifest `module.json` mit:
+  - `compatibility.verified: "14"`
+  - `system: ["dnd5e"]`
+  - `esmodules: ["dist/main.js"]`
+- **ApplicationV2-Panel:**
+  - Verbindungsstatus
+  - Szenenkopf
+  - Nachrichtenverlauf
+  - Eingabefeld
+  - Buttons: „PC importieren", „Szene starten", „Reset"
+- **PC-Import:**
+  - GM wählt einen Actor.
+  - Modul sendet `actor.toObject()` und eine normalisierte Sicht an den Server.
+- **Würfe:**
+  - dnd5e-Skill-/Ability-Check.
+  - Ergebnis als Chat-Karte.
+  - JSON an den Server.
+  - Die genaue Roll-API wird im Spike M2 verifiziert.
+- **Chat:**
+  - `ChatMessage.create` mit `speaker.alias`, `speaker.actor`, `speaker.img`.
+  - Narration als „DM", Dialog als jeweiliger NPC.
+- **Settings:**
+  - Server-URL
+  - Token
+  - Auto-Connect
+- **Transport:**
+  - WebSocket-API (Electron/Chromium-Renderer)
+  - Reconnect mit Backoff
+  - Ping/Pong
+  - serverseitige Origin-Prüfung
+- **Bundle:**
+  - esbuild → eine ESM-Datei.
+  - Keine Laufzeit-npm-Abhängigkeiten im Foundry-Kontext.
+- **MVP-Annahme:**
+  - Ein Client (Foundry-Desktop-App = GM und Spieler).
+  - Mehrspieler kommt später über einen GM-Relay.
+
+### 7.1 Desktop-App statt Browser
+
+Foundry läuft als **Desktop-App (Electron)**. Das Modul wird trotzdem im eingebetteten Chromium-Renderer ausgeführt – für `ApplicationV2`, `ChatMessage`, `Roll` und die WebSocket-API macht das keinen Unterschied. Wichtig sind nur diese Punkte:
+
+- **Modul-Installation:** Das gebaute Modul muss nach `<Foundry-User-Data>/Data/modules/virtual-dm`. Den Pfad zeigt Foundry in der Setup-Konfiguration („User Data Path"). Für die Entwicklung wird dorthin symlinkt oder kopiert.
+- **Mixed Content:** Lädt die Desktop-App die Welt über `http://localhost:30000`, ist `ws://127.0.0.1:8787` unkritisch. Lädt sie über HTTPS oder blockiert Electron die Verbindung, stellen wir den DM-Server auf TLS (`wss://`) um. Das wird im Spike M1 verifiziert.
+- **Separater Prozess:** Der DM-Server läuft neben der Foundry-App und wird im MVP manuell gestartet (`pnpm dev`). Später ist ein Tray-/Autostart-Launcher möglich.
+- **Kein Browser-Fenster nötig:** Die Foundry-App bleibt der einzige Client; das DM-Panel erscheint in Foundry selbst.
+
+---
+
+## 8. Server
+
+### 8.1 Stack
+
+- Node 22 (oder Bun, falls das OpenCode-SDK es verlangt)
+- TypeScript
+- `ws`
+- Zod
+- Vitest
+- `gray-matter` + `yaml` für den Markdown-Parser
+
+### 8.2 LLM-Adapter
+
+- `MockAdapter` – scripted, für Tests und Offline-Entwicklung.
+- `OpenCodeAdapter` – Big Pickle über `@opencode/sdk` oder lokalen OpenCode-Server.
+- `OpenAICompatibleAdapter` – Ollama, OpenRouter, andere Endpunkte.
+
+Der Adapter bekommt:
+
+- System-Prompt
+- Nachrichtenhistorie
+- JSON-Schema für die Antwort
+- Temperatur/Parameter
+
+und liefert:
+
+- validiertes Turn-Objekt
+- optional Rohantwort und Usage
+
+### 8.3 Prompt-Aufbau
+
+1. **System:** Rolle, Regeln, Ausgabeschema, Sprachpolitik, Sicherheitsregeln.
+2. **Welt:** Kampagne, Szene, Ziel, anwesende NPCs, Beziehungen, relevantes Wissen.
+3. **Historie:** letzte Turns, ggf. zusammengefasst.
+4. **Spieleraktion.**
+5. **Zweiter Call:** Wurfergebnis und Erfolg/Misserfolg.
+
+Sprachpolitik:
+
+- Instruktionen auf Englisch (bessere Befolgung durch viele Modelle).
+- Ausgabe auf Deutsch.
+- Englische D&D-Regelbegriffe sind erlaubt.
+
+### 8.4 Sicherheit
+
+- Server bindet nur `127.0.0.1`.
+- Token-Pflicht.
+- Spielerinput strikt als User-Rolle, nie im System-Prompt.
+- Secrets und interne Notizen werden nicht an das Modell gegeben, wenn sie nicht relevant sind.
+- Keine Foundry-Schreibzugriffe im MVP.
+
+### 8.5 Persistenz
+
+```text
+campaigns/<slug>/
+  campaign.json
+  adventure.md
+  npcs/<id>.json
+  actors/<id>.json
+  scenes/<id>.json
+  log/YYYY-MM-DD.jsonl
+```
+
+- Atomare Writes (Temp-Datei + Rename).
+- `schemaVersion` + Migrationen.
+- JSONL-Log für Debugging und Nachvollziehbarkeit.
+
+---
+
+## 9. Projektstruktur
+
+```text
+virtual-dm/
+├─ package.json
+├─ pnpm-workspace.yaml
+├─ packages/
+│  ├─ shared/        # Zod-Schemas, Typen, Turn-Contract
+│  ├─ server/        # WS-Hub, Orchestrator, LLM-Adapter, Store, Parser
+│  └─ module/        # Foundry-Modul (ApplicationV2, esbuild)
+├─ campaigns/
+│  └─ fluesterwald/
+│     ├─ campaign.json
+│     ├─ adventure.md
+│     ├─ npcs/
+│     ├─ actors/
+│     └─ log/
+├─ docs/
+│  └─ adr/
+└─ notes.md
+```
+
+### 9.1 Git & Commits
+
+Das Projekt wird als Git-Repository versioniert (in M0 angelegt). Es gelten zwei feste Regeln:
+
+- **Atomare Commits:** Ein Commit enthält genau eine logische Änderung – z. B. ein Schema, ein Adapter, ein Panel-Feature oder ein Fix. Kein „Sammel-Commit", der mehrere unabhängige Dinge vermischt. Jeder Commit soll für sich lauffähig sein (Tests grün).
+- **Conventional Commits:** Commit-Messages folgen dem Muster
+  ```
+  <type>(<scope>): <beschreibung>
+  ```
+  mit den üblichen Typen `feat`, `fix`, `refactor`, `test`, `docs`, `chore`, `build`, `ci`, `perf`, `style`.
+  Beispiele:
+  ```
+  feat(module): add ApplicationV2 chat panel
+  feat(server): validate turn contract with zod
+  fix(foundry): cap roll DC to 5–30
+  docs(adr): record websocket bridge decision
+  ```
+
+**Konventionen:**
+
+- `scope` benennt das betroffene Paket/den Bereich: `shared`, `server`, `module`, `adventure`, `docs`, `repo`.
+- Beschreibung im Imperativ, klein, ohne Punkt am Ende.
+- Breaking Changes über `!` bzw. `BREAKING CHANGE:`-Footer kennzeichnen (selten, aber möglich).
+- Ein Commit pro abgeschlossenem Meilenstein-Schritt, nicht pro Datei und nicht pro Sitzung.
+
+---
+
+## 10. Konfiguration
+
+```env
+PORT=8787
+TOKEN=change-me
+CAMPAIGN_DIR=./campaigns/fluesterwald
+MODEL_PROVIDER=opencode
+MODEL=big-pickle
+LANGUAGE=de
+LOG_LEVEL=info
+```
+
+Optionale Provider:
+
+```env
+# Ollama
+MODEL_PROVIDER=openai-compatible
+MODEL=qwen3:4b
+BASE_URL=http://127.0.0.1:11434/v1
+```
+
+---
+
+## 11. MVP-Abnahme (Taverne)
+
+1. PC aus Foundry importieren; Name, Level, HP, AC und wichtige Skills sind korrekt.
+2. Szene starten; DM beschreibt die Taverne auf Deutsch, englische Regelbegriffe sind erlaubt.
+3. Mit allen drei NPCs sprechen; jeder bleibt in seiner OGAS-Persona und bezieht sich auf seine Beziehung zum SC.
+4. Ein sozialer Check wird ausgelöst und **in Foundry** gewürfelt; die Narration passt zum Ergebnis.
+5. Affinität ändert sich nachvollziehbar und **überlebt einen Server-Neustart**.
+6. Ein Geheimnis wird nur unter definierten Bedingungen preisgegeben, sonst zurückgehalten.
+7. Der DM würfelt nie selbst und erfindet keine Ergebnisse.
+8. Der Foundry-Chat zeigt Narration/NPCs mit korrektem Sprecher und Bild.
+
+---
+
+## 12. Meilensteine
+
+| # | Meilenstein | Fertig wenn |
+|---|---|---|
+| M0 | Gerüst, Workspaces, Tests, ADRs, Git-Init + Commit-Konvention | `pnpm test` läuft, erster Commit nach Conventional Commits |
+| M1 | Foundry-Bridge-Spike: Modul, Panel, WS, Settings | Panel in der Desktop-App zeigt „verbunden", Reconnect klappt |
+| M2 | Foundry-Action-Spike: Import, Skill-Check, Chat | Server triggert Check, Foundry liefert Ergebnis |
+| M3 | Big-Pickle-Spike: Adapter + JSON | echter Call liefert valides Turn-JSON |
+| M4 | Schemas, Store, Markdown-Parser | Taverne parst fehlerfrei |
+| M5 | Orchestrator + MockAdapter | gescripteter Turn läuft end-to-end |
+| M6 | Context-Builder + Two-Pass + echter LLM-Turn | valide Antwort, Würfe korrekt eingebunden |
+| M7 | NPC-State, Beziehungen, Wissen, Persistenz | Broks Haltung ändert sich und bleibt |
+| M8 | Taverne-Abnahme + Doku | alle 8 Kriterien erfüllt |
+
+M2 und M3 sind die größten technischen Risiken und laufen bewusst früh, teilweise parallel.
+
+---
+
+## 13. Risiken und Gegenmaßnahmen
+
+| Risiko | Gegenmaßnahme |
+|---|---|
+| Big Pickle ist „free for a limited time" und darf Daten zum Training nutzen | Adapter austauschbar; Zero-Retention-Fallback; Kampagnentext ggf. schwärzen |
+| Kostenlose Modelle ggf. nur über OpenCode erreichbar | M3 verifiziert SDK/Server-Weg; sonst OpenAI-kompatibler Adapter |
+| Foundry-v14-/dnd5e-Roll-API ändert sich | M2-Spike, nur Public API, Fallback auf generischen d20+Modifier |
+| Foundry-Desktop-App (Electron) blockiert `ws://` bei HTTPS-Welt | Spike M1 prüft die Verbindung; sonst DM-Server auf `wss://` (TLS) umstellen |
+| Foundry-Desktop-App muss offen bleiben | für Solo-MVP akzeptiert, dokumentiert |
+| Kontextgröße und Latenz | kurze Historie, Fakten-Retrieval, Checks nur wenn nötig |
+| Modellfehler/ungültiges JSON | Zod-Validierung, Retry, deterministischer Fallback |
+| Prompt Injection über Spielerchat | Input strikt als User-Rolle, Systemregeln unveränderlich |
+| Scope Creep | eine Szene, ein PC, Checks only; Rest explizit post-MVP |
+
+---
+
+## 14. Später (post-MVP)
+
+- Vollständiger Markdown-Abenteuer-Parser mit mehreren Szenen.
+- Szenenübergänge und Quest-Tracking.
+- Schreibzugriff auf Charakterbögen (HP, Zustände, Inventar).
+- Kampf mit Initiative und Gegnern.
+- Mehrere Spieler, GM-Relay, Remote-Clients.
+- Voice-Ausgabe und Spracheingabe.
+- Embeddings/Retrieval für große Kampagnen.
+- Foundry-Journal-Integration (Markdown-Page-Sheet).
+- Verteilung als Foundry-Modul.
+
+---
+
+## 15. Offene technische Punkte
+
+- Genaue dnd5e-5.x-Roll-API für Skill-Checks mit DC und Chat-Karte.
+- Ob `@opencode/sdk` unter Node oder nur unter Bun läuft.
+- Ob Big-Pickle-Free-Calls über SDK/Server zuverlässig und rate-limit-konform sind.
+- Ob das Foundry-Panel als ApplicationV2 oder als Chat-Erweiterung besser passt.
+- Ob die Foundry-Desktop-App die Welt über HTTP oder HTTPS lädt und ob `ws://127.0.0.1` im Electron-Renderer erlaubt ist.
+- Exakter User-Data-Pfad der Desktop-App für die Modul-Installation.
+
+Diese Punkte werden in den Spikes M1–M3 geklärt, bevor der eigentliche Orchestrator gebaut wird.
