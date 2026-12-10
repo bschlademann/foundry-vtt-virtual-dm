@@ -29,8 +29,13 @@ describe("ClientMessageSchema", () => {
     expect(result.success).toBe(false);
   });
 
-  it("rejects an empty token", () => {
+  it("accepts an empty token so the hub can answer with unauthorized", () => {
     const result = ClientMessageSchema.safeParse({ ...hello, token: "" });
+    expect(result.success).toBe(true);
+  });
+
+  it("rejects an oversized token", () => {
+    const result = ClientMessageSchema.safeParse({ ...hello, token: "x".repeat(513) });
     expect(result.success).toBe(false);
   });
 

@@ -29,7 +29,10 @@ export type ErrorCode = z.infer<typeof ErrorCodeSchema>;
 export const HelloMessageSchema = z.object({
   type: z.literal("hello"),
   protocol: z.literal(PROTOCOL_VERSION),
-  token: z.string().min(1).max(512),
+  // An empty token is structurally valid: the hub answers it with an
+  // "unauthorized" error, which is far clearer than a schema violation when the
+  // user simply forgot to save the module setting.
+  token: z.string().max(512),
   client: ClientInfoSchema,
 });
 
