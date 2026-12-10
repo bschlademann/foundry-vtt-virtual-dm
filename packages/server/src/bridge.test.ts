@@ -196,6 +196,24 @@ describe("createBridge", () => {
     expect(content).toContain("&lt;script&gt;");
   });
 
+  it("clears the pending check and notifies when Foundry reports an error", () => {
+    const { bridge, transport } = createTestBridge();
+    imports(bridge);
+    bridge.handle("cli_1", { type: "requestCheck", kind: "skill", skill: "itm", dc: 12 });
+    const request = lastMessage(transport) as { requestId: string };
+    transport.sent.length = 0;
+
+    bridge.handle("cli_1", {
+      type: "checkError",
+      requestId: request.requestId,
+      message: "Foundry lieferte kein Ergebnis",
+    });
+
+    expect(bridge.pendingChecks).toBe(0);
+    expect(lastMessage(transport)).toMatchObject({ type: "notice" });
+    expect((lastMessage(transport) as { text: string }).text).toContain("fehlgeschlagen");
+  });
+
   it("ignores results for unknown requests", () => {
     const { bridge, transport } = createTestBridge();
     transport.sent.length = 0;

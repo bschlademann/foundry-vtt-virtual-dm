@@ -3,6 +3,7 @@ import {
   SKILL_LABELS_DE,
   clampDc,
   type AbilityKey,
+  type CheckErrorMessage,
   type CheckResultMessage,
   type ClientMessage,
   type PcSheet,
@@ -171,6 +172,20 @@ export function createBridge(options: BridgeOptions): Bridge {
     });
   };
 
+  const handleCheckError = (clientId: string, message: CheckErrorMessage): void => {
+    const check = pending.get(message.requestId);
+    if (check === undefined || check.clientId !== clientId) {
+      logger.warn(`Ignoring check error for unknown request ${message.requestId}`);
+      return;
+    }
+
+    clearTimeout(check.timer);
+    pending.delete(message.requestId);
+
+    logger.warn(`Check ${check.label} failed in Foundry: ${message.message}`);
+    notice(`Wurf für ${check.label} fehlgeschlagen: ${message.message}`, clientId);
+  };
+
   return {
     handle(clientId, message) {
       switch (message.type) {
@@ -197,6 +212,10 @@ export function createBridge(options: BridgeOptions): Bridge {
 
         case "checkResult":
           handleCheckResult(clientId, message);
+          return;
+
+        case "checkError":
+          handleCheckError(clientId, message);
           return;
 
         case "hello":
