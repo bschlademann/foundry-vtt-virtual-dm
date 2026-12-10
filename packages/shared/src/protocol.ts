@@ -11,6 +11,126 @@ import { z } from "zod";
 export const PROTOCOL_VERSION = 1 as const;
 
 const versionString = z.string().min(1).max(64);
+const idString = z.string().min(1).max(128);
+const labelString = z.string().min(1).max(200);
+
+/* ------------------------------------------------------------------ */
+/* D&D 5e vocabulary                                                   */
+/* ------------------------------------------------------------------ */
+
+export const ABILITY_KEYS = ["str", "dex", "con", "int", "wis", "cha"] as const;
+export const AbilityKeySchema = z.enum(ABILITY_KEYS);
+export type AbilityKey = z.infer<typeof AbilityKeySchema>;
+
+export const SKILL_KEYS = [
+  "acr",
+  "ani",
+  "arc",
+  "ath",
+  "dec",
+  "his",
+  "ins",
+  "itm",
+  "inv",
+  "med",
+  "nat",
+  "prc",
+  "prf",
+  "per",
+  "rel",
+  "slt",
+  "ste",
+  "sur",
+] as const;
+export const SkillKeySchema = z.enum(SKILL_KEYS);
+export type SkillKey = z.infer<typeof SkillKeySchema>;
+
+/** German display names, used for chat text and future prompts. */
+export const SKILL_LABELS_DE: Record<SkillKey, string> = {
+  acr: "Akrobatik",
+  ani: "Tierkunde",
+  arc: "Arkane Kunde",
+  ath: "Athletik",
+  dec: "Täuschung",
+  his: "Geschichte",
+  ins: "Einsicht",
+  itm: "Einschüchtern",
+  inv: "Nachforschung",
+  med: "Heilkunde",
+  nat: "Naturkunde",
+  prc: "Wahrnehmung",
+  prf: "Auftreten",
+  per: "Überzeugen",
+  rel: "Religion",
+  slt: "Fingerfertigkeit",
+  ste: "Heimlichkeit",
+  sur: "Überlebenskunst",
+};
+
+export const ABILITY_LABELS_DE: Record<AbilityKey, string> = {
+  str: "Stärke",
+  dex: "Geschicklichkeit",
+  con: "Konstitution",
+  int: "Intelligenz",
+  wis: "Weisheit",
+  cha: "Charisma",
+};
+
+export const CheckKindSchema = z.enum(["skill", "ability"]);
+export type CheckKind = z.infer<typeof CheckKindSchema>;
+
+/* ------------------------------------------------------------------ */
+/* Player character sheet (normalised view, never the raw actor)       */
+/* ------------------------------------------------------------------ */
+
+export const PcSkillSchema = z.object({
+  key: SkillKeySchema,
+  ability: AbilityKeySchema,
+  total: z.number().int(),
+  proficient: z.number().int().min(0).max(2),
+  passive: z.number().int().nullable(),
+});
+
+export type PcSkill = z.infer<typeof PcSkillSchema>;
+
+const PcSaveSchema = z.object({
+  total: z.number().int(),
+  proficient: z.number().int().min(0).max(2),
+});
+
+export const PcSheetSchema = z.object({
+  name: labelString,
+  img: z.string().max(1000).nullable(),
+  level: z.number().int().min(1).max(30),
+  classes: z.array(z.string().min(1).max(100)).max(10),
+  species: z.string().max(100).nullable(),
+  hp: z.object({
+    value: z.number().int(),
+    max: z.number().int(),
+    temp: z.number().int(),
+  }),
+  ac: z.number().int(),
+  profBonus: z.number().int(),
+  abilities: z.partialRecord(AbilityKeySchema, z.number().int()),
+  saves: z.partialRecord(AbilityKeySchema, PcSaveSchema),
+  skills: z.array(PcSkillSchema).max(SKILL_KEYS.length),
+  items: z
+    .array(
+      z.object({
+        name: labelString,
+        type: z.string().min(1).max(50),
+        quantity: z.number().int().min(0),
+        equipped: z.boolean(),
+      }),
+    )
+    .max(200),
+});
+
+export type PcSheet = z.infer<typeof PcSheetSchema>;
+
+/* ------------------------------------------------------------------ */
+/* Client -> server                                                    */
+/* ------------------------------------------------------------------ */
 
 export const ClientInfoSchema = z.object({
   name: versionString,
@@ -41,12 +161,65 @@ export const PingMessageSchema = z.object({
   at: z.number().int().nonnegative(),
 });
 
+/**
+ * The module sends the normalised sheet (for prompts) plus the raw actor object
+ * (for re-imports and later server-side feature extraction).
+ */
+export const ActorImportMessageSchema = z.object({
+  type: z.literal("actorImport"),
+  actorId: idString,
+  sheet: PcSheetSchema,
+  raw: z.record(z.string(), z.unknown()).optional(),
+});
+
+/**
+ * Development trigger until the orchestrator exists: the panel asks the server
+ * to run a check. The server clamps the DC and answers with `rollCheck`.
+ */
+export const RequestCheckMessageSchema = z
+  .object({
+    type: z.literal("requestCheck"),
+    kind: CheckKindSchema.default("skill"),
+    skill: SkillKeySchema.optional(),
+    ability: AbilityKeySchema.optional(),
+    dc: z.number().int().optional(),
+    reason: z.string().max(200).optional(),
+  })
+  .refine(
+    (value) => (value.kind === "skill" ? value.skill !== undefined : value.ability !== undefined),
+    {
+      message: "requestCheck needs a skill for kind=skill or an ability for kind=ability",
+      path: ["skill"],
+    },
+  );
+
+/** The module reports what Foundry actually rolled. It never reports success. */
+export const CheckResultMessageSchema = z.object({
+  type: z.literal("checkResult"),
+  requestId: idString,
+  total: z.number().int(),
+  die: z.number().int().nullable(),
+  modifier: z.number().int().nullable(),
+  formula: z.string().max(200),
+  messageId: z.string().max(64).nullable(),
+});
+
 export const ClientMessageSchema = z.discriminatedUnion("type", [
   HelloMessageSchema,
   PingMessageSchema,
+  ActorImportMessageSchema,
+  RequestCheckMessageSchema,
+  CheckResultMessageSchema,
 ]);
 
 export type ClientMessage = z.infer<typeof ClientMessageSchema>;
+export type ActorImportMessage = z.infer<typeof ActorImportMessageSchema>;
+export type RequestCheckMessage = z.infer<typeof RequestCheckMessageSchema>;
+export type CheckResultMessage = z.infer<typeof CheckResultMessageSchema>;
+
+/* ------------------------------------------------------------------ */
+/* Server -> client                                                    */
+/* ------------------------------------------------------------------ */
 
 export const WelcomeMessageSchema = z.object({
   type: z.literal("welcome"),
@@ -66,13 +239,55 @@ export const ErrorMessageSchema = z.object({
   message: z.string().min(1).max(2000),
 });
 
+export const RollCheckMessageSchema = z.object({
+  type: z.literal("rollCheck"),
+  requestId: idString,
+  actorId: idString,
+  kind: CheckKindSchema,
+  skill: SkillKeySchema.nullable(),
+  ability: AbilityKeySchema.nullable(),
+  dc: z.number().int(),
+  reason: z.string().max(200),
+});
+
+export const ChatSpeakerSchema = z.object({
+  alias: z.string().min(1).max(100),
+  actorId: idString.nullable(),
+  img: z.string().max(1000).nullable(),
+});
+
+export const ChatDeliverySchema = z.object({
+  speaker: ChatSpeakerSchema,
+  content: z.string().min(1).max(8000),
+});
+
+/** Chat lines the module should post to Foundry chat (and show in the panel). */
+export const PostChatMessageSchema = z.object({
+  type: z.literal("postChat"),
+  messages: z.array(ChatDeliverySchema).min(1).max(10),
+});
+
+/** Panel-only system line (connection events, import confirmations, errors). */
+export const NoticeMessageSchema = z.object({
+  type: z.literal("notice"),
+  text: z.string().min(1).max(2000),
+});
+
 export const ServerMessageSchema = z.discriminatedUnion("type", [
   WelcomeMessageSchema,
   PongMessageSchema,
   ErrorMessageSchema,
+  RollCheckMessageSchema,
+  PostChatMessageSchema,
+  NoticeMessageSchema,
 ]);
 
 export type WelcomeMessage = z.infer<typeof WelcomeMessageSchema>;
 export type PongMessage = z.infer<typeof PongMessageSchema>;
 export type ErrorMessage = z.infer<typeof ErrorMessageSchema>;
+export type RollCheckMessage = z.infer<typeof RollCheckMessageSchema>;
+export type ChatSpeaker = z.infer<typeof ChatSpeakerSchema>;
+export type ChatDelivery = z.infer<typeof ChatDeliverySchema>;
+export type PostChatMessage = z.infer<typeof PostChatMessageSchema>;
+export type NoticeMessage = z.infer<typeof NoticeMessageSchema>;
 export type ServerMessage = z.infer<typeof ServerMessageSchema>;

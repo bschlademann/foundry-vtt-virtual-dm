@@ -3,8 +3,10 @@ import { describe, expect, it } from "vitest";
 import {
   ClientMessageSchema,
   PROTOCOL_VERSION,
+  PcSheetSchema,
   ServerMessageSchema,
   type ClientMessage,
+  type PcSheet,
 } from "./protocol";
 
 const hello: ClientMessage = {
@@ -12,6 +14,27 @@ const hello: ClientMessage = {
   protocol: PROTOCOL_VERSION,
   token: "secret",
   client: { name: "foundry-module", version: "0.1.0" },
+};
+
+const sheet: PcSheet = {
+  name: "Aelin",
+  img: null,
+  level: 3,
+  classes: ["Schurkin"],
+  species: "Halbelf",
+  hp: { value: 21, max: 24, temp: 0 },
+  ac: 15,
+  profBonus: 2,
+  abilities: { str: 10, dex: 16, con: 12, int: 13, wis: 12, cha: 14 },
+  saves: {
+    dex: { total: 5, proficient: 1 },
+    int: { total: 3, proficient: 1 },
+  },
+  skills: [
+    { key: "ste", ability: "dex", total: 7, proficient: 2, passive: null },
+    { key: "per", ability: "cha", total: 6, proficient: 1, passive: null },
+  ],
+  items: [{ name: "Dolch", type: "weapon", quantity: 1, equipped: true }],
 };
 
 describe("ClientMessageSchema", () => {
@@ -41,6 +64,72 @@ describe("ClientMessageSchema", () => {
 
   it("rejects unknown message types", () => {
     const result = ClientMessageSchema.safeParse({ type: "shutdown" });
+    expect(result.success).toBe(false);
+  });
+
+  it("accepts an actor import with the normalised sheet", () => {
+    const message = { type: "actorImport", actorId: "abc123", sheet };
+    expect(ClientMessageSchema.parse(message)).toEqual(message);
+  });
+
+  it("rejects an actor import with an invalid skill key", () => {
+    const message = {
+      type: "actorImport",
+      actorId: "abc123",
+      sheet: {
+        ...sheet,
+        skills: [{ key: "fly", ability: "dex", total: 7, proficient: 0, passive: null }],
+      },
+    };
+    expect(ClientMessageSchema.safeParse(message).success).toBe(false);
+  });
+
+  it("accepts a skill check request", () => {
+    const message = { type: "requestCheck", kind: "skill", skill: "itm", dc: 14 };
+    expect(ClientMessageSchema.parse(message)).toEqual(message);
+  });
+
+  it("defaults the check kind to skill", () => {
+    const parsed = ClientMessageSchema.parse({ type: "requestCheck", skill: "per" });
+    expect(parsed).toMatchObject({ kind: "skill" });
+  });
+
+  it("rejects a skill check without a skill", () => {
+    expect(ClientMessageSchema.safeParse({ type: "requestCheck", kind: "skill" }).success).toBe(
+      false,
+    );
+  });
+
+  it("rejects an ability check without an ability", () => {
+    expect(ClientMessageSchema.safeParse({ type: "requestCheck", kind: "ability" }).success).toBe(
+      false,
+    );
+  });
+
+  it("accepts a check result", () => {
+    const message = {
+      type: "checkResult",
+      requestId: "req-1",
+      total: 17,
+      die: 13,
+      modifier: 4,
+      formula: "1d20 + 4",
+      messageId: "msg-1",
+    };
+    expect(ClientMessageSchema.parse(message)).toEqual(message);
+  });
+});
+
+describe("PcSheetSchema", () => {
+  it("accepts the sample sheet", () => {
+    expect(PcSheetSchema.parse(sheet)).toEqual(sheet);
+  });
+
+  it("rejects an unknown ability key", () => {
+    const result = PcSheetSchema.safeParse({
+      ...sheet,
+      abilities: { ...sheet.abilities, luck: 3 },
+    });
     expect(result.success).toBe(false);
   });
 });
@@ -73,5 +162,37 @@ describe("ServerMessageSchema", () => {
       message: "boom",
     });
     expect(result.success).toBe(false);
+  });
+
+  it("accepts a roll check", () => {
+    const roll = {
+      type: "rollCheck",
+      requestId: "req-1",
+      actorId: "abc123",
+      kind: "skill",
+      skill: "itm",
+      ability: null,
+      dc: 14,
+      reason: "Brok einschüchtern",
+    };
+    expect(ServerMessageSchema.parse(roll)).toEqual(roll);
+  });
+
+  it("accepts chat deliveries", () => {
+    const post = {
+      type: "postChat",
+      messages: [
+        {
+          speaker: { alias: "Brok", actorId: "npc-brok", img: null },
+          content: "<p>Was willst du?</p>",
+        },
+      ],
+    };
+    expect(ServerMessageSchema.parse(post)).toEqual(post);
+  });
+
+  it("accepts a notice", () => {
+    const notice = { type: "notice", text: "PC importiert: Aelin" };
+    expect(ServerMessageSchema.parse(notice)).toEqual(notice);
   });
 });
