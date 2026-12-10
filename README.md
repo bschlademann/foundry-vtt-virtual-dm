@@ -40,11 +40,31 @@ Voraussetzungen: Node ≥ 22 und pnpm.
 pnpm install
 pnpm test        # Vitest
 pnpm typecheck   # tsc über alle Pakete
+pnpm build:module # Foundry-Modul nach packages/module/dist bündeln
+pnpm dev:server   # WebSocket-Server starten
 ```
 
-Konfiguration: `.env.example` nach `.env` kopieren und anpassen.
+Konfiguration: `.env.example` nach `.env` kopieren, `TOKEN` setzen und in den
+Moduleinstellungen denselben Token eintragen.
+
+### Modul in Foundry installieren
+
+Foundry (Desktop-App) lädt Module aus `<User Data>/Data/modules`. Während der
+Entwicklung wird der Modulordner dorthin verlinkt oder kopiert:
+
+```powershell
+# Foundry vorher schließen
+New-Item -ItemType Junction `
+  -Path "$env:LOCALAPPDATA\FoundryVTT\Data\modules\virtual-dm" `
+  -Target "<Pfad zum Repo>\packages\module"
+```
+
+Danach Foundry starten, das Modul **Virtual DM** in einer D&D-5e-Welt aktivieren
+und unter _Einstellungen → Moduleinstellungen → Virtual DM_ die Server-URL
+(`ws://127.0.0.1:8787`) und den Token eintragen.
 
 ## Status
 
-Aktuell: **M0** – Projektgerüst, Workspaces, Tests, ADRs.
-Nächste Schritte: M1 (Foundry-Bridge-Spike) und M2 (Import, Checks, Chat).
+Aktuell: **M0** abgeschlossen, **M1** implementiert (Panel, WebSocket-Bridge,
+Token-Handshake, Reconnect) – Verifikation in der Foundry-Desktop-App steht aus.
+Nächste Schritte: M1 im Foundry abnehmen, danach M2 (PC-Import, Checks, Chat).
