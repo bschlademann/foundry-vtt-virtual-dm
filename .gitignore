@@ -7,6 +7,9 @@ coverage/
 !.env.example
 *.local
 
+# local working notes
+notes.md
+
 *.log
 campaigns/*/log/
 
