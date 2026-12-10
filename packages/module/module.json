@@ -13,6 +13,7 @@
     }
   ],
   "esmodules": ["dist/main.js"],
+  "styles": ["styles/virtual-dm.css"],
   "socket": false,
   "system": ["dnd5e"]
 }
