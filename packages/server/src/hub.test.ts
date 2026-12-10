@@ -176,4 +176,61 @@ describe("startHub", () => {
 
     await expect(closed(socket)).resolves.toBe(1008);
   });
+
+  it("forwards post-handshake messages to handlers and delivers replies", async () => {
+    const hub = await startTestHub();
+    const socket = openSocket(hub);
+    await opened(socket);
+
+    sendJson(socket, hello());
+    await nextMessage(socket);
+
+    const received = new Promise<{ id: string; type: string }>((resolve) => {
+      hub.onMessage((client, message) => resolve({ id: client.id, type: message.type }));
+    });
+
+    sendJson(socket, { type: "requestCheck", kind: "skill", skill: "per", dc: 12 });
+    const event = await received;
+    expect(event.type).toBe("requestCheck");
+    expect(event.id).toMatch(/^cli_/);
+    expect(hub.clientCount).toBe(1);
+
+    expect(hub.sendTo(event.id, { type: "notice", text: "hallo" })).toBe(true);
+    await expect(nextMessage(socket)).resolves.toEqual({ type: "notice", text: "hallo" });
+  });
+
+  it("reports unknown client ids to sendTo", async () => {
+    const hub = await startTestHub();
+    expect(hub.sendTo("cli_missing", { type: "notice", text: "x" })).toBe(false);
+  });
+
+  it("notifies disconnect handlers", async () => {
+    const hub = await startTestHub();
+    const socket = openSocket(hub);
+    await opened(socket);
+    sendJson(socket, hello());
+    await nextMessage(socket);
+
+    const gone = new Promise<string>((resolve) => {
+      hub.onDisconnect((client) => resolve(client.id));
+    });
+    socket.close();
+    await expect(gone).resolves.toMatch(/^cli_/);
+    expect(hub.clientCount).toBe(0);
+  });
+
+  it("rejects a second hello on an authenticated connection", async () => {
+    const hub = await startTestHub();
+    const socket = openSocket(hub);
+    await opened(socket);
+    sendJson(socket, hello());
+    await nextMessage(socket);
+
+    sendJson(socket, hello());
+    await expect(nextMessage(socket)).resolves.toMatchObject({
+      type: "error",
+      code: "protocol",
+    });
+    await expect(closed(socket)).resolves.toBe(1008);
+  });
 });

@@ -1,4 +1,5 @@
 import { loadConfig } from "./config";
+import { createBridge } from "./bridge";
 import { loadDotEnv } from "./env";
 import { startHub } from "./hub";
 import { createLogger } from "./logger";
@@ -14,6 +15,20 @@ if (config.token.length === 0) {
 }
 
 const hub = await startHub({ port: config.port, token: config.token, logger });
+const bridge = createBridge({
+  transport: {
+    sendTo: (clientId, message) => hub.sendTo(clientId, message),
+    broadcast: (message) => hub.broadcast(message),
+  },
+  logger,
+});
+
+hub.onMessage((client, message) => {
+  bridge.handle(client.id, message);
+});
+hub.onDisconnect((client) => {
+  bridge.onDisconnect(client.id);
+});
 
 logger.info(
   `WebSocket hub listening on ws://127.0.0.1:${hub.port} ` +

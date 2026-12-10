@@ -4,6 +4,7 @@ import type { AddressInfo } from "node:net";
 import {
   ClientMessageSchema,
   PROTOCOL_VERSION,
+  type ClientInfo,
   type ClientMessage,
   type ErrorCode,
   type ServerMessage,
@@ -27,29 +28,49 @@ export interface HubOptions {
   helloTimeoutMs?: number;
 }
 
+/** An authenticated connection, handed to message handlers. */
+export interface HubClient {
+  readonly id: string;
+  readonly info: ClientInfo;
+  /** Returns false when the socket is no longer open. */
+  send(message: ServerMessage): boolean;
+}
+
+export type MessageHandler = (client: HubClient, message: ClientMessage) => void;
+export type DisconnectHandler = (client: HubClient) => void;
+
 export interface Hub {
   /** Actual bound port (useful when options.port was 0). */
   readonly port: number;
   readonly clientCount: number;
+  sendTo(clientId: string, message: ServerMessage): boolean;
+  /** Sends to every authenticated client, returns the number of recipients. */
+  broadcast(message: ServerMessage): number;
+  onMessage(handler: MessageHandler): void;
+  onDisconnect(handler: DisconnectHandler): void;
   close(): Promise<void>;
 }
 
 const DEFAULT_HEARTBEAT_MS = 30_000;
 const DEFAULT_HELLO_TIMEOUT_MS = 10_000;
-const MAX_PAYLOAD_BYTES = 64 * 1024;
+// Full character imports include actor.toObject(), which is easily a few
+// hundred kilobytes for a mid-level PC.
+const MAX_PAYLOAD_BYTES = 2 * 1024 * 1024;
 
 interface SocketState {
   authorized: boolean;
   alive: boolean;
   helloTimeout: ReturnType<typeof setTimeout> | null;
   remote: string;
+  client: HubClient | null;
 }
 
 /**
  * Start the authenticated WebSocket hub.
  *
  * The first message on every connection must be a valid `hello` with the shared
- * token. Only after the handshake are `ping` messages accepted and answered.
+ * token. Afterwards `ping` is answered here and everything else is forwarded to
+ * the registered message handlers.
  */
 export async function startHub(options: HubOptions): Promise<Hub> {
   if (options.token.length === 0) {
@@ -63,6 +84,9 @@ export async function startHub(options: HubOptions): Promise<Hub> {
 
   const wss = new WebSocketServer({ host, port: options.port, maxPayload: MAX_PAYLOAD_BYTES });
   const states = new WeakMap<WebSocket, SocketState>();
+  const clients = new Map<string, { socket: WebSocket; client: HubClient }>();
+  const messageHandlers: MessageHandler[] = [];
+  const disconnectHandlers: DisconnectHandler[] = [];
 
   await new Promise<void>((resolve, reject) => {
     const onError = (error: Error): void => reject(error);
@@ -77,10 +101,12 @@ export async function startHub(options: HubOptions): Promise<Hub> {
   const port =
     address !== null && typeof address !== "string" ? (address as AddressInfo).port : options.port;
 
-  const send = (socket: WebSocket, message: ServerMessage): void => {
-    if (socket.readyState === WebSocket.OPEN) {
-      socket.send(JSON.stringify(message));
+  const send = (socket: WebSocket, message: ServerMessage): boolean => {
+    if (socket.readyState !== WebSocket.OPEN) {
+      return false;
     }
+    socket.send(JSON.stringify(message));
+    return true;
   };
 
   const fail = (socket: WebSocket, state: SocketState, code: ErrorCode, message: string): void => {
@@ -104,6 +130,7 @@ export async function startHub(options: HubOptions): Promise<Hub> {
       alive: true,
       helloTimeout: null,
       remote,
+      client: null,
     };
     states.set(socket, state);
 
@@ -115,6 +142,17 @@ export async function startHub(options: HubOptions): Promise<Hub> {
     state.helloTimeout.unref?.();
 
     logger.debug(`Connection opened from ${remote}`);
+
+    const authorize = (info: ClientInfo): HubClient => {
+      const client: HubClient = {
+        id: `cli_${crypto.randomUUID()}`,
+        info,
+        send: (message) => send(socket, message),
+      };
+      state.client = client;
+      clients.set(client.id, { socket, client });
+      return client;
+    };
 
     const handleRawMessage = (raw: string): void => {
       let json: unknown;
@@ -150,7 +188,6 @@ export async function startHub(options: HubOptions): Promise<Hub> {
           );
           return;
         }
-
         if (!tokensMatch(message.token, options.token)) {
           logger.warn(`Rejected hello from ${remote}: invalid token`);
           fail(socket, state, "unauthorized", "Invalid token.");
@@ -159,6 +196,7 @@ export async function startHub(options: HubOptions): Promise<Hub> {
 
         state.authorized = true;
         clearHelloTimeout(state);
+        const client = authorize(message.client);
         send(socket, {
           type: "welcome",
           protocol: PROTOCOL_VERSION,
@@ -168,6 +206,18 @@ export async function startHub(options: HubOptions): Promise<Hub> {
         logger.info(
           `Client "${message.client.name} ${message.client.version}" connected from ${remote}`,
         );
+        logger.debug(`Assigned client id ${client.id}`);
+        return;
+      }
+
+      const client = state.client;
+      if (client === null) {
+        fail(socket, state, "internal", "Connection lost its client state.");
+        return;
+      }
+
+      if (message.type === "hello") {
+        fail(socket, state, "protocol", "This connection is already authenticated.");
         return;
       }
 
@@ -176,7 +226,14 @@ export async function startHub(options: HubOptions): Promise<Hub> {
         return;
       }
 
-      fail(socket, state, "protocol", "Unexpected message after handshake.");
+      logger.debug(`Received ${message.type} from ${client.id}`);
+      for (const handler of messageHandlers) {
+        try {
+          handler(client, message);
+        } catch (error) {
+          logger.error(`Message handler failed for ${message.type}`, error);
+        }
+      }
     };
 
     socket.on("pong", () => {
@@ -194,6 +251,17 @@ export async function startHub(options: HubOptions): Promise<Hub> {
 
     socket.on("close", (code) => {
       clearHelloTimeout(state);
+      const client = state.client;
+      if (client !== null) {
+        clients.delete(client.id);
+        for (const handler of disconnectHandlers) {
+          try {
+            handler(client);
+          } catch (error) {
+            logger.error("Disconnect handler failed", error);
+          }
+        }
+      }
       logger.debug(`Connection from ${remote} closed (${code})`);
     });
   });
@@ -220,7 +288,29 @@ export async function startHub(options: HubOptions): Promise<Hub> {
   return {
     port,
     get clientCount() {
-      return wss.clients.size;
+      return clients.size;
+    },
+    sendTo(clientId, message) {
+      const entry = clients.get(clientId);
+      if (!entry) {
+        return false;
+      }
+      return send(entry.socket, message);
+    },
+    broadcast(message) {
+      let delivered = 0;
+      for (const { socket } of clients.values()) {
+        if (send(socket, message)) {
+          delivered += 1;
+        }
+      }
+      return delivered;
+    },
+    onMessage(handler) {
+      messageHandlers.push(handler);
+    },
+    onDisconnect(handler) {
+      disconnectHandlers.push(handler);
     },
     async close() {
       if (closed) {
