@@ -9,6 +9,8 @@ export interface ServerConfig {
   modelProvider: ModelProvider;
   model: string;
   baseUrl?: string;
+  /** Bearer token for OpenAI-compatible endpoints that require one. */
+  llmApiKey?: string;
   /** Explicit OpenCode server URL; otherwise discovered from the service. */
   opencodeUrl?: string;
   opencodePassword?: string;
@@ -51,6 +53,7 @@ export function loadConfig(env: Record<string, string | undefined> = process.env
     modelProvider,
     model: env.MODEL ?? "big-pickle",
     ...(env.BASE_URL ? { baseUrl: env.BASE_URL } : {}),
+    ...(env.LLM_API_KEY ? { llmApiKey: env.LLM_API_KEY } : {}),
     ...(env.OPENCODE_URL ? { opencodeUrl: env.OPENCODE_URL } : {}),
     ...(env.OPENCODE_PASSWORD ? { opencodePassword: env.OPENCODE_PASSWORD } : {}),
     ...(env.OPENCODE_DIRECTORY ? { opencodeDirectory: env.OPENCODE_DIRECTORY } : {}),

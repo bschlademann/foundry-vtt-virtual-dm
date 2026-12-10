@@ -41,6 +41,7 @@ export function createLlmAdapter(
       return createOpenAICompatibleAdapter({
         baseUrl: config.baseUrl,
         model: config.model,
+        ...(config.llmApiKey !== undefined ? { apiKey: config.llmApiKey } : {}),
         ...(config.llmTimeoutMs !== undefined ? { timeoutMs: config.llmTimeoutMs } : {}),
         ...(options.fetch !== undefined ? { fetch: options.fetch } : {}),
       });

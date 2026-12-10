@@ -23,6 +23,7 @@ describe("loadConfig", () => {
       LANGUAGE: "en",
       LOG_LEVEL: "debug",
       BASE_URL: "http://127.0.0.1:11434/v1",
+      LLM_API_KEY: "sk-test",
     });
 
     expect(config.port).toBe(9000);
@@ -32,6 +33,7 @@ describe("loadConfig", () => {
     expect(config.language).toBe("en");
     expect(config.logLevel).toBe("debug");
     expect(config.baseUrl).toBe("http://127.0.0.1:11434/v1");
+    expect(config.llmApiKey).toBe("sk-test");
   });
 
   it("reads OpenCode server settings and a custom timeout", () => {
