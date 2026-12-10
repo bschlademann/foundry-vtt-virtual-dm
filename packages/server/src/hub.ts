@@ -127,7 +127,9 @@ export async function startHub(options: HubOptions): Promise<Hub> {
 
       const parsed = ClientMessageSchema.safeParse(json);
       if (!parsed.success) {
-        fail(socket, state, "protocol", "Message does not match the protocol schema.");
+        const detail = describeIssues(parsed.error.issues);
+        logger.warn(`Protocol mismatch from ${remote}: ${detail}`);
+        fail(socket, state, "protocol", `Message does not match the protocol schema (${detail}).`);
         return;
       }
 
@@ -138,6 +140,17 @@ export async function startHub(options: HubOptions): Promise<Hub> {
           fail(socket, state, "protocol", "Send hello before any other message.");
           return;
         }
+        if (message.token.length === 0) {
+          logger.warn(`Rejected hello from ${remote}: no token provided`);
+          fail(
+            socket,
+            state,
+            "unauthorized",
+            "No token provided. Enter the server token in the module settings and save.",
+          );
+          return;
+        }
+
         if (!tokensMatch(message.token, options.token)) {
           logger.warn(`Rejected hello from ${remote}: invalid token`);
           fail(socket, state, "unauthorized", "Invalid token.");
@@ -240,4 +253,24 @@ function clearHelloTimeout(state: SocketState): void {
     clearTimeout(state.helloTimeout);
     state.helloTimeout = null;
   }
+}
+
+interface IssueLike {
+  path: ReadonlyArray<PropertyKey>;
+  code: string;
+}
+
+/**
+ * Turn zod issues into a short "path: code" list. Values are never included, so
+ * the token cannot leak into logs even when validation fails.
+ */
+function describeIssues(issues: ReadonlyArray<IssueLike>): string {
+  const parts = issues.slice(0, 3).map((issue) => {
+    const path = issue.path.map(String).join(".") || "(root)";
+    return `${path}: ${issue.code}`;
+  });
+  if (issues.length > 3) {
+    parts.push(`+${issues.length - 3} more`);
+  }
+  return parts.join(", ");
 }

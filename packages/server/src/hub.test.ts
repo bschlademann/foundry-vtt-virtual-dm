@@ -95,6 +95,37 @@ describe("startHub", () => {
     await expect(closed(socket)).resolves.toBe(1008);
   });
 
+  it("answers an empty token with unauthorized instead of a protocol error", async () => {
+    const hub = await startTestHub();
+    const socket = openSocket(hub);
+    await opened(socket);
+
+    sendJson(socket, hello(""));
+
+    const message = await nextMessage(socket);
+    expect(message).toMatchObject({ type: "error", code: "unauthorized" });
+    expect((message as { message: string }).message).toContain("No token provided");
+    await expect(closed(socket)).resolves.toBe(1008);
+  });
+
+  it("names the failing field when a message breaks the schema", async () => {
+    const hub = await startTestHub();
+    const socket = openSocket(hub);
+    await opened(socket);
+
+    sendJson(socket, {
+      type: "hello",
+      protocol: 1,
+      token: TOKEN,
+      client: { name: "vitest" },
+    });
+
+    const message = await nextMessage(socket);
+    expect(message).toMatchObject({ type: "error", code: "protocol" });
+    expect((message as { message: string }).message).toContain("client.version");
+    await expect(closed(socket)).resolves.toBe(1008);
+  });
+
   it("accepts the correct token and answers pings", async () => {
     const hub = await startTestHub();
     const socket = openSocket(hub);
