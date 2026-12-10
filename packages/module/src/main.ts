@@ -178,7 +178,13 @@ async function handleRollCheck(message: RollCheckMessage): Promise<void> {
       log("Wurfergebnis konnte nicht an den Server gesendet werden.");
     }
   } catch (error) {
-    log(`Wurf fehlgeschlagen: ${error instanceof Error ? error.message : String(error)}`);
+    const text = error instanceof Error ? error.message : String(error);
+    log(`Wurf fehlgeschlagen: ${text}`);
+    socket?.send({
+      type: "checkError",
+      requestId: message.requestId,
+      message: text.slice(0, 500),
+    });
   }
 }
 
