@@ -1,0 +1,10 @@
+{
+  "schemaVersion": 1,
+  "id": "fluesterwald",
+  "name": "Der Flüsterwald",
+  "system": "dnd5e",
+  "systemVersion": "5.x",
+  "foundryVersion": "14.371",
+  "currentSceneId": "taverne",
+  "createdAt": "2026-12-11T10:40:02.123Z"
+}
