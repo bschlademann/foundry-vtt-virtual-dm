@@ -108,8 +108,13 @@ des Endpoints.
 
 ## Status
 
-Aktuell: **M0–M3** abgeschlossen. M1/M2 sind in der Foundry-Desktop-App
+Aktuell: **M0–M4** abgeschlossen. M1/M2 sind in der Foundry-Desktop-App
 abgenommen (PC-Import über `actor.toObject()`, normalisierte Charakter-Sicht,
 server-getriggerter Skill-Check mit genau einer dnd5e-Würfelkarte, DM-Auswertung
 im Chat). **M3** ist verifiziert: Ein echter Big-Pickle-Call über den
 Session-Adapter liefert ein valides Turn-JSON (`fallback: false`, 1 Versuch).
+**M4** ist umgesetzt und getestet: Domain-Schemas für Kampagne, PC, NPCs,
+Beziehungen, Wissen, Fakten und Szenen; ein dateibasierter Campaign-Store mit
+atomaren JSON-Writes und JSONL-Log; ein Foundry-unabhängiger Markdown-Parser,
+gegen die Taverne-Fixture getestet. Die Fixture parst ohne Warnungen. Nächster
+Schritt: **M5** (Orchestrator + MockAdapter).

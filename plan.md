@@ -533,6 +533,7 @@ campaigns/<slug>/
   npcs/<id>.json
   actors/<id>.json
   scenes/<id>.json
+  facts/<id>.json
   log/YYYY-MM-DD.jsonl
 ```
 
@@ -558,6 +559,8 @@ virtual-dm/
 │     ├─ adventure.md
 │     ├─ npcs/
 │     ├─ actors/
+│     ├─ scenes/
+│     ├─ facts/
 │     └─ log/
 ├─ docs/
 │  └─ adr/
@@ -643,11 +646,13 @@ BASE_URL=http://127.0.0.1:11434/v1
 
 M2 und M3 sind die größten technischen Risiken und laufen bewusst früh, teilweise parallel.
 
-**Stand:** M0–M3 umgesetzt. M1/M2 sind im Foundry abgenommen (Panel,
+**Stand:** M0–M4 umgesetzt. M1/M2 sind im Foundry abgenommen (Panel,
 PC-Import, server-getriggerter Check mit genau einer dnd5e-Würfelkarte,
 DM-Auswertung im Chat). M3 ist verifiziert: Ein echter Big-Pickle-Call über den
 Session-Adapter liefert ein valides Turn-JSON (`fallback: false`, 1 Versuch).
-Nächster Schritt: M4 (Schemas, Store, Markdown-Parser).
+M4 ist getestet: Domain-Schemas, Campaign-Store mit atomaren JSON-Writes und
+JSONL-Log sowie der Markdown-Mini-Parser; die Taverne-Fixture parst ohne
+Warnungen. Nächster Schritt: M5 (Orchestrator + MockAdapter).
 
 ---
 
