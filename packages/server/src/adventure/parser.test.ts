@@ -1,0 +1,247 @@
+import { readFile } from "node:fs/promises";
+
+import { describe, expect, it } from "vitest";
+
+import { AdventureParseError, parseAdventure, resolvePcReferences } from "./parser";
+
+async function tavernFixture(): Promise<string> {
+  return readFile(new URL("./fixtures/taverne.md", import.meta.url), "utf8");
+}
+
+function adventure(body: string, start = "taverne"): string {
+  return [
+    "---",
+    "format: virtual-dm-adventure",
+    "version: 1",
+    'title: "Testabenteuer"',
+    "system: dnd5e",
+    "language: de",
+    `start: ${start}`,
+    "---",
+    "",
+    body,
+  ].join("\n");
+}
+
+function tavernSceneYaml(extra: string[] = []): string[] {
+  return ["# Taverne", "", "```yaml", "type: scene", "id: taverne", ...extra, "```"];
+}
+
+describe("parseAdventure", () => {
+  it("parses the tavern fixture without warnings", async () => {
+    const adventure = parseAdventure(await tavernFixture());
+
+    expect(adventure.warnings).toEqual([]);
+    expect(adventure.meta).toMatchObject({
+      title: "Der Flüsterwald",
+      system: "dnd5e",
+      language: "de",
+      start: "taverne",
+    });
+
+    expect(adventure.scenes).toHaveLength(1);
+    const scene = adventure.scenes[0]!;
+    expect(scene).toMatchObject({
+      id: "taverne",
+      name: "Taverne „Zum Grünen Drachen“",
+      presentNpcIds: ["brok", "mara", "vael"],
+      ended: false,
+    });
+    expect(scene.description).toContain("Der Regen prasselt");
+    expect(scene.secrets[0]).toContain("Vael");
+
+    expect(adventure.npcs.map((npc) => npc.id)).toEqual(["brok", "mara", "vael"]);
+    const brok = adventure.npcs.find((npc) => npc.id === "brok")!;
+    expect(brok.ogas.occupation).toContain("Söldner");
+    expect(brok.description).toContain("Brok sitzt");
+    expect(brok).toMatchObject({ locationId: "taverne", present: true });
+    expect(brok.knowledge).toEqual([
+      {
+        npcId: "brok",
+        factId: "karawane-ziel",
+        state: "knows",
+        source: "selbst gesehen",
+      },
+    ]);
+    expect(brok.relationships[0]).toMatchObject({
+      fromId: "brok",
+      toId: "pc",
+      affinity: -2,
+      kind: "rivalry",
+    });
+
+    expect(adventure.facts).toHaveLength(2);
+    expect(adventure.facts[0]).toMatchObject({
+      id: "karawane-ziel",
+      truth: true,
+      secret: true,
+    });
+  });
+
+  it("resolves the pc placeholder without mutating the parsed adventure", async () => {
+    const adventure = parseAdventure(await tavernFixture());
+    const resolved = resolvePcReferences(adventure, "pc-aelin");
+
+    expect(resolved.npcs[0]?.relationships[0]?.toId).toBe("pc-aelin");
+    expect(adventure.npcs[0]?.relationships[0]?.toId).toBe("pc");
+    expect(() => resolvePcReferences(adventure, "../bad")).toThrow(AdventureParseError);
+  });
+
+  it("parses location and check entities", () => {
+    const body = [
+      ...tavernSceneYaml(),
+      "",
+      "## Ort: Hinterzimmer",
+      "",
+      "```yaml",
+      "type: location",
+      "id: hinterzimmer",
+      "parentId: taverne",
+      "```",
+      "",
+      "Ein stickiger Raum mit einer verschlossenen Tür.",
+      "",
+      "## Check: Brok einschüchtern",
+      "",
+      "```yaml",
+      "type: check",
+      "id: brok-einschuechtern",
+      "kind: skill",
+      "skill: itm",
+      "dc: 14",
+      'reason: "Brok einschüchtern"',
+      "```",
+    ].join("\n");
+
+    const parsed = parseAdventure(adventure(body));
+
+    expect(parsed.warnings).toEqual([]);
+    expect(parsed.locations).toEqual([
+      {
+        id: "hinterzimmer",
+        name: "Hinterzimmer",
+        description: "Ein stickiger Raum mit einer verschlossenen Tür.",
+        parentId: "taverne",
+      },
+    ]);
+    expect(parsed.checks[0]).toMatchObject({
+      id: "brok-einschuechtern",
+      kind: "skill",
+      skill: "itm",
+      dc: 14,
+    });
+  });
+
+  it("keeps parsing and reports unknown fields, types and dangling references", () => {
+    const body = [
+      ...tavernSceneYaml(["present: [brok, ghost]", "mystery: true"]),
+      "",
+      "Der Regen fällt.",
+      "",
+      "## NPC: Brok",
+      "",
+      "```yaml",
+      "type: npc",
+      "id: brok",
+      "ogas:",
+      '  occupation: "Söldner"',
+      '  goal: "Geld"',
+      '  attitude: "Mürrisch"',
+      '  stake: "Ruf"',
+      "knowledge:",
+      "  - fact: missing-fact",
+      "relationships:",
+      "  - to: stranger",
+      "favorite: ale",
+      "```",
+      "",
+      "## Monster: Etwas",
+      "",
+      "```yaml",
+      "type: monster",
+      "id: etwas",
+      "```",
+      "",
+      "## Fakten",
+      "",
+      "```yaml",
+      "type: facts",
+      "items:",
+      "  - id: known-fact",
+      "    text: Wahr",
+      "```",
+    ].join("\n");
+
+    const parsed = parseAdventure(adventure(body));
+    const messages = parsed.warnings.map((warning) => warning.message);
+
+    expect(parsed.scenes).toHaveLength(1);
+    expect(parsed.npcs).toHaveLength(1);
+    expect(messages).toEqual(
+      expect.arrayContaining([
+        expect.stringContaining('Unknown field "mystery" in scene'),
+        expect.stringContaining('Unknown field "favorite" in NPC'),
+        expect.stringContaining('unknown NPC "ghost"'),
+        expect.stringContaining('unknown fact "missing-fact"'),
+        expect.stringContaining('unknown id "stranger"'),
+        expect.stringContaining('Unknown entity type "monster"'),
+      ]),
+    );
+    expect(parsed.warnings.every((warning) => warning.line > 0)).toBe(true);
+  });
+
+  it("rejects files without adventure frontmatter", () => {
+    expect(() => parseAdventure("# Nur Markdown")).toThrow(/frontmatter/);
+
+    expect(() =>
+      parseAdventure(
+        [
+          "---",
+          "format: other",
+          "version: 1",
+          'title: "X"',
+          "start: taverne",
+          "---",
+          "",
+          "# X",
+        ].join("\n"),
+      ),
+    ).toThrow(/Not a virtual-dm adventure/);
+  });
+
+  it("rejects an unsupported adventure version", () => {
+    expect(() =>
+      parseAdventure(
+        [
+          "---",
+          "format: virtual-dm-adventure",
+          "version: 2",
+          'title: "X"',
+          "start: taverne",
+          "---",
+          "",
+          "# X",
+        ].join("\n"),
+      ),
+    ).toThrow(/Unsupported adventure version/);
+  });
+
+  it("rejects broken YAML with a line number", () => {
+    const body = [...tavernSceneYaml(["present: [brok"])].join("\n");
+
+    expect(() => parseAdventure(adventure(body))).toThrow(/Invalid YAML/);
+  });
+
+  it("warns when the start scene does not exist", () => {
+    const parsed = parseAdventure(adventure([...tavernSceneYaml()].join("\n"), "somewhere-else"));
+
+    expect(parsed.warnings).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          line: 1,
+          message: expect.stringContaining('start scene "somewhere-else" does not exist'),
+        }),
+      ]),
+    );
+  });
+});

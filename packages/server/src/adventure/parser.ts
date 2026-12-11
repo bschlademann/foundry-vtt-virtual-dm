@@ -1,0 +1,729 @@
+import matter from "gray-matter";
+import { parseDocument } from "yaml";
+
+import {
+  ADVENTURE_FORMAT,
+  ADVENTURE_VERSION,
+  AdventureCheckSchema,
+  AdventureCheckYamlSchema,
+  AdventureFactsYamlSchema,
+  AdventureLocationSchema,
+  AdventureLocationYamlSchema,
+  AdventureMetaSchema,
+  AdventureNpcYamlSchema,
+  AdventureSceneYamlSchema,
+  DomainIdSchema,
+  type AdventureCheck,
+  type AdventureLocation,
+  type AdventureMeta,
+  type Fact,
+  type Npc,
+  type Scene,
+} from "@virtual-dm/shared";
+
+/** One non-fatal problem found while reading an adventure file. */
+export interface AdventureWarning {
+  /** 1-based line in the source markdown. */
+  line: number;
+  message: string;
+}
+
+/** The runtime view of one parsed adventure file. */
+export interface ParsedAdventure {
+  meta: AdventureMeta;
+  scenes: Scene[];
+  npcs: Npc[];
+  facts: Fact[];
+  locations: AdventureLocation[];
+  checks: AdventureCheck[];
+  warnings: AdventureWarning[];
+}
+
+/** Raised when the file is not an adventure at all or is structurally broken. */
+export class AdventureParseError extends Error {
+  constructor(message: string, line?: number) {
+    super(line === undefined ? message : `${message} (line ${line})`);
+    this.name = "AdventureParseError";
+  }
+}
+
+interface Section {
+  level: number;
+  title: string;
+  /** 1-based line of the heading. */
+  line: number;
+  yaml: string | null;
+  /** 1-based line of the first line inside the YAML fence. */
+  yamlLine: number;
+  prose: string;
+}
+
+const META_KEYS = new Set(["format", "version", "title", "system", "language", "start"]);
+const SCENE_KEYS = new Set([
+  "type",
+  "id",
+  "name",
+  "location",
+  "objective",
+  "mood",
+  "present",
+  "secrets",
+]);
+const NPC_KEYS = new Set([
+  "type",
+  "id",
+  "name",
+  "img",
+  "foundryActorId",
+  "ogas",
+  "knowledge",
+  "relationships",
+  "secrets",
+  "locationId",
+  "present",
+]);
+const OGAS_KEYS = new Set(["occupation", "goal", "attitude", "stake"]);
+const KNOWLEDGE_KEYS = new Set(["fact", "state", "source"]);
+const RELATIONSHIP_KEYS = new Set(["to", "affinity", "kind", "label", "notes"]);
+const FACTS_KEYS = new Set(["type", "items"]);
+const FACT_KEYS = new Set(["id", "text", "truth", "secret"]);
+const LOCATION_KEYS = new Set(["type", "id", "name", "description", "parentId"]);
+const CHECK_KEYS = new Set(["type", "id", "kind", "skill", "ability", "dc", "reason"]);
+
+/**
+ * Parse the Markdown adventure format from plan §5 without building a full
+ * Markdown AST.
+ *
+ * Structural problems (no frontmatter, broken YAML, unsupported version) throw.
+ * Authoring problems (unknown fields, dangling references, unknown entity
+ * types) are collected as warnings so one bad block does not discard the file.
+ */
+export function parseAdventure(markdown: string): ParsedAdventure {
+  const parsedMatter = readFrontmatter(markdown);
+  const warnings: AdventureWarning[] = [];
+
+  warnUnknownKeys(parsedMatter.data, META_KEYS, "frontmatter", 1, warnings);
+
+  const metaResult = AdventureMetaSchema.safeParse(parsedMatter.data);
+  if (!metaResult.success) {
+    throw new AdventureParseError(
+      `Invalid adventure frontmatter: ${formatIssues(metaResult.error.issues)}`,
+    );
+  }
+  const meta = metaResult.data;
+
+  if (meta.version !== ADVENTURE_VERSION) {
+    throw new AdventureParseError(
+      `Unsupported adventure version ${meta.version}; this server understands version ${ADVENTURE_VERSION}.`,
+    );
+  }
+
+  const content = parsedMatter.content;
+  const frontmatterLines = countNewlines(markdown.slice(0, markdown.length - content.length));
+  const sections = splitSections(content.split(/\r?\n/), frontmatterLines, warnings);
+
+  const scenes: Scene[] = [];
+  const npcs: Npc[] = [];
+  const facts: Fact[] = [];
+  const locations: AdventureLocation[] = [];
+  const checks: AdventureCheck[] = [];
+
+  const sceneIds = new Set<string>();
+  const npcIds = new Set<string>();
+  const factIds = new Set<string>();
+  const locationIds = new Set<string>();
+  const checkIds = new Set<string>();
+
+  const sceneLines = new Map<string, number>();
+  const npcLines = new Map<string, number>();
+
+  let currentScene: Scene | null = null;
+
+  for (const section of sections) {
+    if (section.level === 1) {
+      currentScene = null;
+      const data = readSectionYaml(section, warnings);
+      if (data === null) {
+        continue;
+      }
+      if (!isRecord(data) || data.type !== "scene") {
+        warnings.push({
+          line: section.line,
+          message: "A level-1 section needs a YAML block with `type: scene`; section skipped.",
+        });
+        continue;
+      }
+
+      warnUnknownKeys(data, SCENE_KEYS, "scene", section.line, warnings);
+      const result = AdventureSceneYamlSchema.safeParse(data);
+      if (!result.success) {
+        warnings.push({
+          line: section.line,
+          message: `Scene is invalid: ${formatIssues(result.error.issues)}`,
+        });
+        continue;
+      }
+
+      const yaml = result.data;
+      if (sceneIds.has(yaml.id)) {
+        warnings.push({ line: section.line, message: `Duplicate scene id "${yaml.id}" skipped.` });
+        continue;
+      }
+
+      const scene: Scene = {
+        id: yaml.id,
+        name: yaml.name ?? section.title,
+        location: yaml.location ?? "",
+        objective: yaml.objective,
+        mood: yaml.mood,
+        description: section.prose,
+        presentNpcIds: yaml.present,
+        secrets: yaml.secrets,
+        ended: false,
+      };
+
+      scenes.push(scene);
+      sceneIds.add(scene.id);
+      sceneLines.set(scene.id, section.line);
+      currentScene = scene;
+      continue;
+    }
+
+    if (section.level === 2) {
+      const data = readSectionYaml(section, warnings);
+      if (data === null) {
+        continue;
+      }
+      if (!isRecord(data) || typeof data.type !== "string") {
+        warnings.push({
+          line: section.line,
+          message: "A level-2 section needs a YAML block with a `type` field; section skipped.",
+        });
+        continue;
+      }
+
+      switch (data.type) {
+        case "npc":
+          parseNpcSection(data, section, currentScene, npcIds, npcLines, warnings, npcs);
+          break;
+
+        case "facts":
+          parseFactsSection(data, section, factIds, warnings, facts);
+          break;
+
+        case "location":
+          parseLocationSection(data, section, locationIds, warnings, locations);
+          break;
+
+        case "check":
+          parseCheckSection(data, section, checkIds, warnings, checks);
+          break;
+
+        default:
+          warnings.push({
+            line: section.line,
+            message: `Unknown entity type "${data.type}" skipped.`,
+          });
+          break;
+      }
+      continue;
+    }
+
+    warnings.push({
+      line: section.line,
+      message: `Heading level ${section.level} is not part of the adventure format; ignored.`,
+    });
+  }
+
+  validateReferences({
+    meta,
+    scenes,
+    npcs,
+    sceneIds,
+    npcIds,
+    factIds,
+    sceneLines,
+    npcLines,
+    warnings,
+  });
+
+  return { meta, scenes, npcs, facts, locations, checks, warnings };
+}
+
+/**
+ * Resolve the `pc` relationship placeholder to the imported character's id.
+ * The parser itself stays Foundry-independent.
+ */
+export function resolvePcReferences(adventure: ParsedAdventure, pcId: string): ParsedAdventure {
+  if (!DomainIdSchema.safeParse(pcId).success) {
+    throw new AdventureParseError(`Invalid PC id "${pcId}".`);
+  }
+
+  return {
+    ...adventure,
+    npcs: adventure.npcs.map((npc) => ({
+      ...npc,
+      relationships: npc.relationships.map((edge) =>
+        edge.toId === "pc" ? { ...edge, toId: pcId } : edge,
+      ),
+    })),
+  };
+}
+
+function readFrontmatter(markdown: string): ReturnType<typeof matter> {
+  if (!/^---\r?\n/.test(markdown)) {
+    throw new AdventureParseError(
+      "Adventure markdown must start with YAML frontmatter delimited by ---.",
+    );
+  }
+
+  let parsed: ReturnType<typeof matter>;
+  try {
+    parsed = matter(markdown);
+  } catch (error) {
+    throw new AdventureParseError(`Invalid YAML frontmatter: ${errorMessage(error)}`);
+  }
+
+  if (parsed.data.format !== ADVENTURE_FORMAT) {
+    throw new AdventureParseError(
+      `Not a virtual-dm adventure: frontmatter format must be "${ADVENTURE_FORMAT}".`,
+    );
+  }
+
+  return parsed;
+}
+
+function splitSections(
+  lines: string[],
+  lineOffset: number,
+  warnings: AdventureWarning[],
+): Section[] {
+  const sections: Section[] = [];
+  let current: Section | null = null;
+  let prose: string[] = [];
+  let fence: { kind: "yaml" | "other"; lines: string[]; line: number } | null = null;
+
+  const flushProse = (): void => {
+    if (current !== null) {
+      current.prose = prose.join("\n").trim();
+    }
+  };
+
+  for (let index = 0; index < lines.length; index += 1) {
+    const line = lines[index] ?? "";
+    const trimmed = line.trim();
+    const rawLine = lineOffset + index + 1;
+
+    if (fence !== null) {
+      if (/^```/.test(trimmed)) {
+        if (fence.kind === "yaml" && current !== null && current.yaml === null) {
+          current.yaml = fence.lines.join("\n");
+          current.yamlLine = fence.line + 1;
+        }
+        fence = null;
+      } else {
+        fence.lines.push(line);
+      }
+      continue;
+    }
+
+    const heading = /^(#{1,6})\s+(.+?)\s*$/.exec(line);
+    if (heading !== null) {
+      flushProse();
+      current = {
+        level: heading[1]!.length,
+        title: heading[2]!,
+        line: rawLine,
+        yaml: null,
+        yamlLine: 0,
+        prose: "",
+      };
+      sections.push(current);
+      prose = [];
+      continue;
+    }
+
+    if (/^```ya?ml\s*$/i.test(trimmed)) {
+      if (current === null) {
+        warnings.push({ line: rawLine, message: "YAML block without a heading ignored." });
+        fence = { kind: "other", lines: [], line: rawLine };
+      } else if (current.yaml !== null) {
+        warnings.push({
+          line: rawLine,
+          message: "More than one YAML block in a section; only the first is used.",
+        });
+        fence = { kind: "other", lines: [], line: rawLine };
+      } else {
+        fence = { kind: "yaml", lines: [], line: rawLine };
+      }
+      continue;
+    }
+
+    if (/^```/.test(trimmed)) {
+      // Other fenced code blocks are not part of the mini-format; keep their
+      // contents out of the prose instead of interpreting headings inside them.
+      fence = { kind: "other", lines: [], line: rawLine };
+      continue;
+    }
+
+    if (current !== null) {
+      prose.push(line);
+    } else if (trimmed.length > 0) {
+      warnings.push({ line: rawLine, message: "Text before the first heading ignored." });
+    }
+  }
+
+  if (fence !== null) {
+    throw new AdventureParseError("Unclosed code fence.", fence.line);
+  }
+  flushProse();
+
+  return sections;
+}
+
+function readSectionYaml(section: Section, warnings: AdventureWarning[]): unknown | null {
+  if (section.yaml === null) {
+    warnings.push({
+      line: section.line,
+      message: "Section has no ```yaml block; section skipped.",
+    });
+    return null;
+  }
+  if (section.yaml.trim().length === 0) {
+    warnings.push({ line: section.line, message: "Empty YAML block; section skipped." });
+    return null;
+  }
+
+  return parseYaml(section.yaml, section.yamlLine);
+}
+
+function parseYaml(text: string, firstLine: number): unknown {
+  let document: ReturnType<typeof parseDocument>;
+  try {
+    document = parseDocument(text, { prettyErrors: false });
+  } catch (error) {
+    throw new AdventureParseError(`Invalid YAML: ${errorMessage(error)}`, firstLine);
+  }
+
+  if (document.errors.length > 0) {
+    const error = document.errors[0]!;
+    const relativeLine = error.linePos?.[0]?.line;
+    const line = relativeLine === undefined ? firstLine : firstLine + relativeLine - 1;
+    throw new AdventureParseError(`Invalid YAML: ${error.message}`, line);
+  }
+
+  return document.toJS();
+}
+
+function parseNpcSection(
+  data: Record<string, unknown>,
+  section: Section,
+  currentScene: Scene | null,
+  npcIds: Set<string>,
+  npcLines: Map<string, number>,
+  warnings: AdventureWarning[],
+  npcs: Npc[],
+): void {
+  warnUnknownKeys(data, NPC_KEYS, "NPC", section.line, warnings);
+  if (isRecord(data.ogas)) {
+    warnUnknownKeys(data.ogas, OGAS_KEYS, "ogas", section.line, warnings);
+  }
+  if (Array.isArray(data.knowledge)) {
+    data.knowledge.forEach((entry, index) =>
+      warnUnknownKeys(entry, KNOWLEDGE_KEYS, `knowledge[${index}]`, section.line, warnings),
+    );
+  }
+  if (Array.isArray(data.relationships)) {
+    data.relationships.forEach((entry, index) =>
+      warnUnknownKeys(entry, RELATIONSHIP_KEYS, `relationships[${index}]`, section.line, warnings),
+    );
+  }
+
+  const result = AdventureNpcYamlSchema.safeParse(data);
+  if (!result.success) {
+    warnings.push({
+      line: section.line,
+      message: `NPC is invalid: ${formatIssues(result.error.issues)}`,
+    });
+    return;
+  }
+
+  const yaml = result.data;
+  if (npcIds.has(yaml.id)) {
+    warnings.push({ line: section.line, message: `Duplicate NPC id "${yaml.id}" skipped.` });
+    return;
+  }
+
+  for (const [key, value] of Object.entries(yaml.ogas)) {
+    if (value.trim().length === 0) {
+      warnings.push({
+        line: section.line,
+        message: `NPC "${yaml.id}" has an empty OGAS field "${key}".`,
+      });
+    }
+  }
+
+  const npc: Npc = {
+    id: yaml.id,
+    name: yaml.name ?? headingName(section.title, "NPC"),
+    img: yaml.img ?? null,
+    foundryActorId: yaml.foundryActorId ?? null,
+    ogas: yaml.ogas,
+    description: section.prose,
+    secrets: yaml.secrets,
+    locationId: yaml.locationId ?? currentScene?.id ?? null,
+    present: yaml.present ?? currentScene?.presentNpcIds.includes(yaml.id) ?? false,
+    knowledge: yaml.knowledge.map((entry) => ({
+      npcId: yaml.id,
+      factId: entry.fact,
+      state: entry.state,
+      ...(entry.source === undefined ? {} : { source: entry.source }),
+    })),
+    relationships: yaml.relationships.map((edge) => ({
+      fromId: yaml.id,
+      toId: edge.to,
+      affinity: edge.affinity,
+      kind: edge.kind,
+      label: edge.label,
+      notes: edge.notes ?? "",
+      history: [],
+    })),
+  };
+
+  npcs.push(npc);
+  npcIds.add(npc.id);
+  npcLines.set(npc.id, section.line);
+}
+
+function parseFactsSection(
+  data: Record<string, unknown>,
+  section: Section,
+  factIds: Set<string>,
+  warnings: AdventureWarning[],
+  facts: Fact[],
+): void {
+  warnUnknownKeys(data, FACTS_KEYS, "facts", section.line, warnings);
+  if (Array.isArray(data.items)) {
+    data.items.forEach((entry, index) =>
+      warnUnknownKeys(entry, FACT_KEYS, `facts[${index}]`, section.line, warnings),
+    );
+  }
+
+  const result = AdventureFactsYamlSchema.safeParse(data);
+  if (!result.success) {
+    warnings.push({
+      line: section.line,
+      message: `Facts block is invalid: ${formatIssues(result.error.issues)}`,
+    });
+    return;
+  }
+
+  if (section.prose.length > 0) {
+    warnings.push({
+      line: section.line,
+      message: "Prose in a facts section is ignored.",
+    });
+  }
+
+  for (const fact of result.data.items) {
+    if (factIds.has(fact.id)) {
+      warnings.push({ line: section.line, message: `Duplicate fact id "${fact.id}" skipped.` });
+      continue;
+    }
+    facts.push(fact);
+    factIds.add(fact.id);
+  }
+}
+
+function parseLocationSection(
+  data: Record<string, unknown>,
+  section: Section,
+  locationIds: Set<string>,
+  warnings: AdventureWarning[],
+  locations: AdventureLocation[],
+): void {
+  warnUnknownKeys(data, LOCATION_KEYS, "location", section.line, warnings);
+
+  const result = AdventureLocationYamlSchema.safeParse(data);
+  if (!result.success) {
+    warnings.push({
+      line: section.line,
+      message: `Location is invalid: ${formatIssues(result.error.issues)}`,
+    });
+    return;
+  }
+
+  const yaml = result.data;
+  if (locationIds.has(yaml.id)) {
+    warnings.push({ line: section.line, message: `Duplicate location id "${yaml.id}" skipped.` });
+    return;
+  }
+
+  const location = AdventureLocationSchema.parse({
+    id: yaml.id,
+    name: yaml.name ?? headingName(section.title, "Ort"),
+    description: yaml.description ?? section.prose,
+    parentId: yaml.parentId ?? null,
+  });
+
+  locations.push(location);
+  locationIds.add(location.id);
+}
+
+function parseCheckSection(
+  data: Record<string, unknown>,
+  section: Section,
+  checkIds: Set<string>,
+  warnings: AdventureWarning[],
+  checks: AdventureCheck[],
+): void {
+  warnUnknownKeys(data, CHECK_KEYS, "check", section.line, warnings);
+
+  const result = AdventureCheckYamlSchema.safeParse(data);
+  if (!result.success) {
+    warnings.push({
+      line: section.line,
+      message: `Check is invalid: ${formatIssues(result.error.issues)}`,
+    });
+    return;
+  }
+
+  const { type: _type, ...rest } = result.data;
+  if (checkIds.has(rest.id)) {
+    warnings.push({ line: section.line, message: `Duplicate check id "${rest.id}" skipped.` });
+    return;
+  }
+
+  if (rest.dc < 5 || rest.dc > 30) {
+    warnings.push({
+      line: section.line,
+      message: `Check "${rest.id}" has DC ${rest.dc}; the server clamps it to 5–30.`,
+    });
+  }
+
+  const check = AdventureCheckSchema.parse(rest);
+  checks.push(check);
+  checkIds.add(check.id);
+}
+
+interface ReferenceContext {
+  meta: AdventureMeta;
+  scenes: Scene[];
+  npcs: Npc[];
+  sceneIds: Set<string>;
+  npcIds: Set<string>;
+  factIds: Set<string>;
+  sceneLines: Map<string, number>;
+  npcLines: Map<string, number>;
+  warnings: AdventureWarning[];
+}
+
+function validateReferences(context: ReferenceContext): void {
+  const { meta, scenes, npcs, sceneIds, npcIds, factIds, sceneLines, npcLines, warnings } = context;
+
+  if (meta.system !== "dnd5e") {
+    warnings.push({
+      line: 1,
+      message: `Adventure system "${meta.system}" is not dnd5e; checks may not resolve.`,
+    });
+  }
+
+  if (!sceneIds.has(meta.start)) {
+    warnings.push({
+      line: 1,
+      message: `Frontmatter start scene "${meta.start}" does not exist.`,
+    });
+  }
+
+  for (const scene of scenes) {
+    const line = sceneLines.get(scene.id) ?? 1;
+    for (const npcId of scene.presentNpcIds) {
+      if (!npcIds.has(npcId)) {
+        warnings.push({
+          line,
+          message: `Scene "${scene.id}" lists unknown NPC "${npcId}" as present.`,
+        });
+      }
+    }
+  }
+
+  for (const npc of npcs) {
+    const line = npcLines.get(npc.id) ?? 1;
+    for (const entry of npc.knowledge) {
+      if (!factIds.has(entry.factId)) {
+        warnings.push({
+          line,
+          message: `NPC "${npc.id}" references unknown fact "${entry.factId}".`,
+        });
+      }
+    }
+    for (const edge of npc.relationships) {
+      if (edge.toId !== "pc" && !npcIds.has(edge.toId)) {
+        warnings.push({
+          line,
+          message: `NPC "${npc.id}" has a relationship to unknown id "${edge.toId}".`,
+        });
+      }
+    }
+  }
+}
+
+function warnUnknownKeys(
+  value: unknown,
+  allowed: ReadonlySet<string>,
+  label: string,
+  line: number,
+  warnings: AdventureWarning[],
+): void {
+  if (!isRecord(value)) {
+    return;
+  }
+  for (const key of Object.keys(value)) {
+    if (!allowed.has(key)) {
+      warnings.push({ line, message: `Unknown field "${key}" in ${label}.` });
+    }
+  }
+}
+
+function headingName(title: string, prefix: string): string {
+  const pattern = new RegExp(`^\\s*${escapeRegExp(prefix)}\\s*[:\\-–]\\s*`, "i");
+  const stripped = title.replace(pattern, "").trim();
+  return stripped.length > 0 ? stripped : title;
+}
+
+function escapeRegExp(value: string): string {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+function countNewlines(value: string): number {
+  let count = 0;
+  for (const character of value) {
+    if (character === "\n") {
+      count += 1;
+    }
+  }
+  return count;
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function errorMessage(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
+}
+
+interface IssueLike {
+  path: ReadonlyArray<PropertyKey>;
+  message: string;
+}
+
+function formatIssues(issues: ReadonlyArray<IssueLike>): string {
+  return issues
+    .slice(0, 5)
+    .map((issue) => {
+      const path = issue.path.length > 0 ? issue.path.map(String).join(".") : "(root)";
+      return `${path}: ${issue.message}`;
+    })
+    .join("; ");
+}
