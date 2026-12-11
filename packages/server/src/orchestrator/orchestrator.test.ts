@@ -98,8 +98,10 @@ function buildOrchestrator(options: {
         requestId: "chk_test",
         dc: request.dc,
         label: request.skill ?? request.ability ?? "Check",
+        mode: request.mode,
         total: 99,
         die: 20,
+        dice: [20],
         modifier: 79,
         formula: "1d20 + 79",
         messageId: "msg-1",
@@ -169,7 +171,7 @@ describe("createOrchestrator", () => {
     expect(deliveries.some((delivery) => delivery.content.includes("gar nicht hier"))).toBe(false);
   });
 
-  it("sends the player action, clamped check and verdict through the turn", async () => {
+  it("offers the clamped check and rolls only after the player decides", async () => {
     const { orchestrator, adapter, recorded, rolls } = buildOrchestrator({
       responses: [
         {
@@ -189,15 +191,71 @@ describe("createOrchestrator", () => {
     orchestrator.handleAction("cli_1", "Ich lehne mich über den Tisch.");
     await orchestrator.idle();
 
-    expect(rolls).toEqual([
-      { kind: "skill", skill: "itm", ability: null, dc: 30, reason: "Brok einschüchtern" },
-    ]);
+    expect(rolls).toEqual([]);
     expect(adapter.calls).toHaveLength(1);
     expect(adapter.calls[0]?.messages[0]?.content).toContain("Ich lehne mich über den Tisch.");
+
+    const offer = recorded.find((entry) => entry.message.type === "checkOffer")?.message;
+    expect(offer).toMatchObject({
+      type: "checkOffer",
+      kind: "skill",
+      skill: "itm",
+      dc: 30,
+      label: "Einschüchtern",
+    });
+
+    orchestrator.handleCheckDecision("cli_1", {
+      type: "checkDecision",
+      requestId: offer?.type === "checkOffer" ? offer.requestId : "",
+      choice: "advantage",
+    });
+    await orchestrator.idle();
+
+    expect(rolls).toEqual([
+      {
+        kind: "skill",
+        skill: "itm",
+        ability: null,
+        dc: 30,
+        reason: "Brok einschüchtern",
+        mode: "advantage",
+      },
+    ]);
 
     const deliveries = chatMessages(recorded);
     expect(deliveries.at(-1)?.content).toContain("gegen SG 30");
     expect(deliveries.at(-1)?.content).toContain("Erfolg");
+    expect(deliveries.at(-1)?.content).toContain("Wurf 20 + 79 = 99");
+  });
+
+  it("cancels an offered check without rolling", async () => {
+    const { orchestrator, recorded, rolls } = buildOrchestrator({
+      responses: [
+        {
+          narration: "Die Menge hält den Atem an.",
+          dialogue: [],
+          check: { type: "skill", skill: "itm", dc: 14, reason: "Drohen" },
+        },
+      ],
+    });
+
+    await orchestrator.load();
+    orchestrator.handleAction("cli_1", "Ich drohe.");
+    await orchestrator.idle();
+
+    const offer = recorded.find((entry) => entry.message.type === "checkOffer")?.message;
+    orchestrator.handleCheckDecision("cli_1", {
+      type: "checkDecision",
+      requestId: offer?.type === "checkOffer" ? offer.requestId : "",
+      choice: "cancel",
+    });
+    await orchestrator.idle();
+
+    expect(rolls).toEqual([]);
+    expect(notices(recorded).join(" ")).toContain("Check abgebrochen");
+    expect(chatMessages(recorded).some((delivery) => delivery.content.includes("gegen SG"))).toBe(
+      false,
+    );
   });
 
   it("carries the previous turn into the next prompt", async () => {

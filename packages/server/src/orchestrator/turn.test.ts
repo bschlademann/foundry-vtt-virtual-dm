@@ -4,14 +4,8 @@ import { NpcSchema, type Turn } from "@virtual-dm/shared";
 import { describe, expect, it } from "vitest";
 
 import { parseAdventure, resolvePcReferences } from "../adventure/parser";
-import {
-  acceptTurn,
-  buildCheckDelivery,
-  buildSpeechDelivery,
-  buildTurnDeliveries,
-  formatCheckOutcome,
-  toChatContent,
-} from "./turn";
+import { buildCheckDelivery, formatCheckOutcome } from "../roll-format";
+import { acceptTurn, buildSpeechDelivery, buildTurnDeliveries, toChatContent } from "./turn";
 
 const FIXTURE = new URL("../adventure/fixtures/taverne.md", import.meta.url);
 
@@ -156,15 +150,19 @@ describe("check chat helpers", () => {
       requestId: "chk_1",
       dc: 15,
       label: "Einschüchtern",
+      mode: "normal" as const,
       total: 12,
       die: 10,
+      dice: [10],
       modifier: 2,
       formula: "1d20 + 2",
       messageId: null,
       success: false,
     };
 
-    expect(formatCheckOutcome(outcome)).toBe("Einschüchtern: 12 gegen SG 15 – Misserfolg");
+    expect(formatCheckOutcome(outcome)).toBe(
+      "Einschüchtern: Wurf 10 + 2 = 12 gegen SG 15 – Misserfolg",
+    );
     expect(buildCheckDelivery(outcome).content).toContain("<strong>Misserfolg</strong>");
   });
 });

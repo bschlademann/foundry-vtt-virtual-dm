@@ -9,11 +9,13 @@ import {
   type ClientMessage,
   type PcSheet,
   type RequestCheckMessage,
+  type RollMode,
   type ServerMessage,
   type SkillKey,
 } from "@virtual-dm/shared";
 
 import { silentLogger, type Logger } from "./logger";
+import { buildCheckDelivery } from "./roll-format";
 
 /** Everything the bridge needs from the hub, faked in tests. */
 export interface BridgeTransport {
@@ -45,6 +47,7 @@ export interface RollRequest {
   ability?: AbilityKey | null;
   dc: number;
   reason?: string;
+  mode: RollMode;
 }
 
 /** What Foundry actually rolled, plus the server-derived verdict. */
@@ -52,8 +55,11 @@ export interface RollOutcome {
   requestId: string;
   dc: number;
   label: string;
+  mode: RollMode;
   total: number;
   die: number | null;
+  /** Every d20 face; two entries for advantage/disadvantage. */
+  dice: number[];
   modifier: number | null;
   formula: string;
   messageId: string | null;
@@ -84,7 +90,6 @@ export interface Bridge {
 
 const DEFAULT_CHECK_TIMEOUT_MS = 20_000;
 const DEFAULT_DC = 12;
-const DM_ALIAS = "Spielleiter";
 
 interface PendingSettlement {
   resolve(outcome: RollOutcome): void;
@@ -96,6 +101,7 @@ interface PendingCheck {
   dc: number;
   label: string;
   note: string | null;
+  mode: RollMode;
   timer: ReturnType<typeof setTimeout>;
   /** Set when the orchestrator awaits the result; null for the M2 dev trigger. */
   settle: PendingSettlement | null;
@@ -141,6 +147,7 @@ export function createBridge(options: BridgeOptions): Bridge {
       ability: AbilityKey | null;
       dc: number;
       reason?: string | undefined;
+      mode: RollMode;
     },
     settle: PendingSettlement | null,
   ): PendingCheck | null => {
@@ -173,6 +180,7 @@ export function createBridge(options: BridgeOptions): Bridge {
       dc,
       label,
       note: customReason.length > 0 ? customReason : null,
+      mode: spec.mode,
       timer,
       settle,
     });
@@ -186,6 +194,7 @@ export function createBridge(options: BridgeOptions): Bridge {
       ability: spec.ability,
       dc,
       reason,
+      mode: spec.mode,
     });
 
     if (!delivered) {
@@ -223,6 +232,7 @@ export function createBridge(options: BridgeOptions): Bridge {
         ability,
         dc: message.dc ?? defaultDc,
         reason: message.reason,
+        mode: "normal",
       },
       null,
     );
@@ -242,14 +252,22 @@ export function createBridge(options: BridgeOptions): Bridge {
     clearTimeout(check.timer);
     pending.delete(message.requestId);
 
+    if (message.mode !== check.mode) {
+      logger.warn(
+        `Check ${message.requestId} was asked as ${check.mode} but Foundry reported ${message.mode}`,
+      );
+    }
+
     const success = message.total >= check.dc;
     const label = success ? "Erfolg" : "Misserfolg";
     const outcome: RollOutcome = {
       requestId: message.requestId,
       dc: check.dc,
       label: check.label,
+      mode: message.mode,
       total: message.total,
       die: message.die,
+      dice: message.dice,
       modifier: message.modifier,
       formula: message.formula,
       messageId: message.messageId,
@@ -264,15 +282,7 @@ export function createBridge(options: BridgeOptions): Bridge {
 
     transport.broadcast({
       type: "postChat",
-      messages: [
-        {
-          speaker: { alias: DM_ALIAS, actorId: null, img: null },
-          content:
-            `<p><strong>${check.label}</strong>: ${message.total} gegen SG ${check.dc} – ` +
-            `<strong>${label}</strong>.</p>` +
-            (check.note !== null ? `<p>${escapeHtml(check.note)}</p>` : ""),
-        },
-      ],
+      messages: [buildCheckDelivery(outcome, check.note)],
     });
   };
 
@@ -357,7 +367,15 @@ export function createBridge(options: BridgeOptions): Bridge {
       return new Promise<RollOutcome>((resolve, reject) => {
         beginCheck(
           clientId,
-          { actorId, kind: request.kind, skill, ability, dc: request.dc, reason: request.reason },
+          {
+            actorId,
+            kind: request.kind,
+            skill,
+            ability,
+            dc: request.dc,
+            reason: request.reason,
+            mode: request.mode,
+          },
           { resolve, reject },
         );
       });
@@ -384,13 +402,4 @@ export function createBridge(options: BridgeOptions): Bridge {
       return pending.size;
     },
   };
-}
-
-function escapeHtml(value: string): string {
-  return value
-    .replaceAll("&", "&amp;")
-    .replaceAll("<", "&lt;")
-    .replaceAll(">", "&gt;")
-    .replaceAll('"', "&quot;")
-    .replaceAll("'", "&#39;");
 }

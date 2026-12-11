@@ -56,6 +56,10 @@ hub.onMessage((client, message) => {
       orchestrator.startScene(client.id);
       return;
 
+    case "checkDecision":
+      orchestrator.handleCheckDecision(client.id, message);
+      return;
+
     default:
       bridge.handle(client.id, message);
   }

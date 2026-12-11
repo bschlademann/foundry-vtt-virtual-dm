@@ -1,8 +1,12 @@
+import { randomUUID } from "node:crypto";
+
 import {
   parseComposerInput,
   resolveComposerTargets,
+  type CheckDecisionMessage,
   type ChatDelivery,
   type Npc,
+  type RollMode,
   type Scene,
   type SceneNpc,
   type SceneStateMessage,
@@ -21,6 +25,7 @@ import { buildOocPrompt, buildSystemPrompt } from "../llm/prompt";
 import { generateTurn, type TurnGeneration } from "../llm/turn";
 import type { LlmAdapter, LlmMessage } from "../llm/types";
 import { silentLogger, type Logger } from "../logger";
+import { buildCheckDelivery, formatCheckOutcome } from "../roll-format";
 import {
   buildOocBriefing,
   buildTurnBriefing,
@@ -29,10 +34,9 @@ import {
 } from "./context";
 import {
   acceptTurn,
-  buildCheckDelivery,
   buildSpeechDelivery,
   buildTurnDeliveries,
-  formatCheckOutcome,
+  type AcceptedCheck,
   type AcceptedTurn,
 } from "./turn";
 
@@ -57,6 +61,8 @@ export interface OrchestratorOptions {
   appendLog?(entry: Record<string, unknown>): Promise<unknown>;
   logger?: Logger;
   language?: string;
+  /** How long a player may take to choose a roll mode. */
+  checkOfferTtlMs?: number;
 }
 
 export interface Orchestrator {
@@ -64,6 +70,8 @@ export interface Orchestrator {
   load(): Promise<void>;
   startScene(clientId: string): void;
   handleAction(clientId: string, text: string): void;
+  /** Apply the player's choice from a `checkOffer`. */
+  handleCheckDecision(clientId: string, message: CheckDecisionMessage): void;
   /** Send the current scene + present NPCs to one client or to everyone. */
   sendSceneState(clientId?: string): void;
   /** Wait for in-flight turns (tests and graceful shutdown). */
@@ -83,6 +91,17 @@ interface FailedState {
 }
 
 type LoadState = ReadyState | FailedState;
+
+/** A check the model proposed and the player has not decided on yet. */
+interface PendingCheckOffer {
+  requestId: string;
+  clientId: string;
+  check: AcceptedCheck;
+  historyEntry: TurnHistoryEntry;
+  sceneId: string;
+  expiresAt: Date;
+  timer: ReturnType<typeof setTimeout>;
+}
 
 /**
  * The turn loop: player action -> context -> model -> validate -> chat.
@@ -107,6 +126,8 @@ export function createOrchestrator(options: OrchestratorOptions): Orchestrator {
 
   const running = new Set<Promise<void>>();
   const busy = new Set<string>();
+  const offers = new Map<string, PendingCheckOffer>();
+  const offerTtlMs = options.checkOfferTtlMs ?? 120_000;
 
   const notice = (text: string, clientId?: string): void => {
     if (clientId !== undefined) {
@@ -137,6 +158,31 @@ export function createOrchestrator(options: OrchestratorOptions): Orchestrator {
     } catch (error) {
       logger.warn("Could not append the campaign log", error);
     }
+  };
+
+  const removeOffer = (requestId: string): PendingCheckOffer | null => {
+    const offer = offers.get(requestId);
+    if (offer === undefined) {
+      return null;
+    }
+    clearTimeout(offer.timer);
+    offers.delete(requestId);
+    return offer;
+  };
+
+  const cancelOffers = (clientId: string, reason: string | null): number => {
+    let cancelled = 0;
+    for (const [requestId, offer] of offers) {
+      if (offer.clientId !== clientId) {
+        continue;
+      }
+      removeOffer(requestId);
+      cancelled += 1;
+    }
+    if (cancelled > 0 && reason !== null) {
+      notice(reason, clientId);
+    }
+    return cancelled;
   };
 
   const emptySceneState = (): SceneStateMessage => ({
@@ -265,6 +311,60 @@ export function createOrchestrator(options: OrchestratorOptions): Orchestrator {
   type TurnIntent =
     { kind: "action"; text: string } | { kind: "speech"; text: string; targetLabels: string[] };
 
+  /**
+   * Publish a proposed check and wait for the player's roll-mode choice.
+   *
+   * The model only proposes; nothing is rolled here. A second proposal replaces
+   * the first so the panel never shows two competing offers.
+   */
+  const offerCheck = (
+    clientId: string,
+    check: AcceptedCheck,
+    historyEntry: TurnHistoryEntry,
+    sceneId: string,
+  ): void => {
+    cancelOffers(clientId, "Das vorherige Check-Angebot wurde verworfen.");
+
+    const requestId = `offer_${randomUUID()}`;
+    const expiresAt = new Date(Date.now() + offerTtlMs);
+    const timer = setTimeout(() => {
+      offers.delete(requestId);
+      notice("Das Check-Angebot ist abgelaufen.", clientId);
+      void appendLog({ type: "checkOfferExpired", clientId, requestId });
+    }, offerTtlMs);
+    timer.unref?.();
+
+    offers.set(requestId, {
+      requestId,
+      clientId,
+      check,
+      historyEntry,
+      sceneId,
+      expiresAt,
+      timer,
+    });
+
+    const delivered = transport.sendTo(clientId, {
+      type: "checkOffer",
+      requestId,
+      kind: check.kind,
+      skill: check.skill,
+      ability: check.ability,
+      dc: check.dc,
+      label: check.label,
+      reason: check.reason,
+      expiresAt: expiresAt.toISOString(),
+    });
+
+    if (!delivered) {
+      removeOffer(requestId);
+      notice("Foundry ist nicht mehr verbunden, Check-Angebot verworfen.", clientId);
+      return;
+    }
+
+    logger.info(`Offered ${check.label} check (DC ${check.dc}) to ${clientId}`);
+  };
+
   const turn = async (
     clientId: string,
     intent: TurnIntent | null,
@@ -384,39 +484,24 @@ export function createOrchestrator(options: OrchestratorOptions): Orchestrator {
 
     postDeliveries(buildTurnDeliveries(accepted));
 
-    let outcome: RollOutcome | null = null;
-    if (accepted.check !== null) {
-      try {
-        outcome = await options.requestRoll(clientId, {
-          kind: accepted.check.kind,
-          skill: accepted.check.skill,
-          ability: accepted.check.ability,
-          dc: accepted.check.dc,
-          reason: accepted.check.reason,
-        });
-        postDeliveries([buildCheckDelivery(outcome)]);
-      } catch (error) {
-        logger.warn(`Roll for "${accepted.check.label}" failed`, error);
-        notice(rollFailureMessage(error), clientId);
-      }
-    }
-
     const historyKind: TurnHistoryEntry["kind"] = opening
       ? "opening"
       : speech !== null
         ? "speech"
         : "action";
-    history = [
-      ...history,
-      {
-        kind: historyKind,
-        action: speech?.text ?? actionText ?? "(opening)",
-        ...(speech === null ? {} : { targets: speech.targets.map((npc) => npc.name) }),
-        narration: accepted.narration,
-        dialogue: accepted.dialogue.map((line) => ({ name: line.npc.name, text: line.text })),
-        outcome: outcome === null ? null : formatCheckOutcome(outcome),
-      },
-    ].slice(-HISTORY_WINDOW);
+    const historyEntry: TurnHistoryEntry = {
+      kind: historyKind,
+      action: speech?.text ?? actionText ?? "(opening)",
+      ...(speech === null ? {} : { targets: speech.targets.map((npc) => npc.name) }),
+      narration: accepted.narration,
+      dialogue: accepted.dialogue.map((line) => ({ name: line.npc.name, text: line.text })),
+      outcome: null,
+    };
+    history = [...history, historyEntry].slice(-HISTORY_WINDOW);
+
+    if (accepted.check !== null) {
+      offerCheck(clientId, accepted.check, historyEntry, scene.id);
+    }
 
     await appendLog({
       type: "turn",
@@ -433,7 +518,7 @@ export function createOrchestrator(options: OrchestratorOptions): Orchestrator {
       narration: accepted.narration,
       dialogue: accepted.dialogue.map((line) => ({ npcId: line.npc.id, text: line.text })),
       check: accepted.check,
-      outcome: outcome === null ? null : formatCheckOutcome(outcome),
+      outcome: null,
       usage: generation.completion.usage,
     });
   };
@@ -502,6 +587,86 @@ export function createOrchestrator(options: OrchestratorOptions): Orchestrator {
     running.add(runningTask);
   };
 
+  const resolveOffer = async (
+    clientId: string,
+    offer: PendingCheckOffer,
+    mode: RollMode,
+  ): Promise<void> => {
+    notice(`Würfle ${offer.check.label} (${rollModeLabel(mode)}) …`, clientId);
+
+    try {
+      const outcome = await options.requestRoll(clientId, {
+        kind: offer.check.kind,
+        skill: offer.check.skill,
+        ability: offer.check.ability,
+        dc: offer.check.dc,
+        reason: offer.check.reason,
+        mode,
+      });
+
+      offer.historyEntry.outcome = formatCheckOutcome(outcome);
+      postDeliveries([buildCheckDelivery(outcome, offer.check.reason)]);
+      await appendLog({
+        type: "checkOutcome",
+        clientId,
+        requestId: offer.requestId,
+        sceneId: offer.sceneId,
+        check: offer.check,
+        mode,
+        total: outcome.total,
+        dice: outcome.dice,
+        success: outcome.success,
+        outcome: formatCheckOutcome(outcome),
+      });
+    } catch (error) {
+      logger.warn(`Roll for "${offer.check.label}" failed`, error);
+      notice(rollFailureMessage(error), clientId);
+      await appendLog({
+        type: "checkFailed",
+        clientId,
+        requestId: offer.requestId,
+        mode,
+        message: messageOf(error),
+      });
+    }
+  };
+
+  const handleCheckDecision = (clientId: string, message: CheckDecisionMessage): void => {
+    const offer = offers.get(message.requestId);
+    if (offer === undefined) {
+      notice("Dieses Check-Angebot ist nicht mehr gültig.", clientId);
+      return;
+    }
+    if (offer.clientId !== clientId) {
+      logger.warn(`Ignoring check decision for ${message.requestId} from the wrong client`);
+      return;
+    }
+    if (offer.expiresAt.getTime() <= Date.now()) {
+      removeOffer(message.requestId);
+      notice("Das Check-Angebot ist abgelaufen.", clientId);
+      return;
+    }
+    if (busy.has(clientId)) {
+      notice("Der DM denkt noch über die letzte Aktion nach.", clientId);
+      return;
+    }
+
+    removeOffer(message.requestId);
+
+    if (message.choice === "cancel") {
+      notice("Check abgebrochen.", clientId);
+      void appendLog({
+        type: "checkCancelled",
+        clientId,
+        requestId: offer.requestId,
+        check: offer.check,
+      });
+      return;
+    }
+
+    start(clientId, () => resolveOffer(clientId, offer, message.choice as RollMode));
+  };
+
   return {
     load,
 
@@ -510,6 +675,7 @@ export function createOrchestrator(options: OrchestratorOptions): Orchestrator {
     },
 
     startScene(clientId) {
+      cancelOffers(clientId, "Szene wird neu eröffnet – Check-Angebot verworfen.");
       start(clientId, () => turn(clientId, null, true));
     },
 
@@ -526,6 +692,9 @@ export function createOrchestrator(options: OrchestratorOptions): Orchestrator {
         notice(parsed.message, clientId);
         return;
       }
+
+      cancelOffers(clientId, "Neue Eingabe – offenes Check-Angebot verworfen.");
+
       if (parsed.kind === "dm") {
         start(clientId, () => answerOoc(clientId, parsed.text));
         return;
@@ -543,6 +712,8 @@ export function createOrchestrator(options: OrchestratorOptions): Orchestrator {
       start(clientId, () => turn(clientId, { kind: "action", text: parsed.text }, false));
     },
 
+    handleCheckDecision,
+
     async idle() {
       await Promise.allSettled([...running]);
     },
@@ -559,6 +730,16 @@ function presentNpcs(scene: Scene, adventure: ParsedAdventure): Npc[] {
 export function pcDomainId(foundryActorId: string): string {
   const safe = foundryActorId.replace(/[^A-Za-z0-9._-]/g, "-");
   return `pc-${safe}`.slice(0, 128);
+}
+
+function rollModeLabel(mode: RollMode): string {
+  if (mode === "advantage") {
+    return "Vorteil";
+  }
+  if (mode === "disadvantage") {
+    return "Nachteil";
+  }
+  return "normal";
 }
 
 function rollFailureMessage(error: unknown): string {

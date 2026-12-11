@@ -109,6 +109,7 @@ describe("createBridge", () => {
       ability: null,
       dc: 30,
       reason: "Einschüchtern gegen SG 30",
+      mode: "normal",
     });
     expect(transport.sent[0]?.to).toBe("cli_1");
   });
@@ -133,8 +134,10 @@ describe("createBridge", () => {
     bridge.handle("cli_1", {
       type: "checkResult",
       requestId: request.requestId,
+      mode: "normal",
       total: 17,
       die: 13,
+      dice: [13],
       modifier: 4,
       formula: "1d20 + 4",
       messageId: "msg-1",
@@ -159,8 +162,10 @@ describe("createBridge", () => {
     bridge.handle("cli_1", {
       type: "checkResult",
       requestId: request.requestId,
+      mode: "normal",
       total: 9,
       die: 5,
+      dice: [5],
       modifier: 4,
       formula: "1d20 + 4",
       messageId: null,
@@ -184,8 +189,10 @@ describe("createBridge", () => {
     bridge.handle("cli_1", {
       type: "checkResult",
       requestId: request.requestId,
+      mode: "normal",
       total: 12,
       die: 10,
+      dice: [10],
       modifier: 2,
       formula: "1d20 + 2",
       messageId: null,
@@ -221,8 +228,10 @@ describe("createBridge", () => {
     bridge.handle("cli_1", {
       type: "checkResult",
       requestId: "nope",
+      mode: "normal",
       total: 20,
       die: 19,
+      dice: [19],
       modifier: 1,
       formula: "1d20 + 1",
       messageId: null,
@@ -277,6 +286,7 @@ describe("createBridge requestRoll", () => {
       skill: "itm",
       dc: 99,
       reason: "Brok einschüchtern",
+      mode: "normal",
     });
     const request = lastMessage(transport) as { requestId: string };
 
@@ -290,8 +300,10 @@ describe("createBridge requestRoll", () => {
     bridge.handle("cli_1", {
       type: "checkResult",
       requestId: request.requestId,
+      mode: "normal",
       total: 31,
       die: 20,
+      dice: [20],
       modifier: 11,
       formula: "1d20 + 11",
       messageId: "msg-1",
@@ -301,8 +313,10 @@ describe("createBridge requestRoll", () => {
       requestId: request.requestId,
       dc: 30,
       label: "Einschüchtern",
+      mode: "normal",
       total: 31,
       die: 20,
+      dice: [20],
       modifier: 11,
       formula: "1d20 + 11",
       messageId: "msg-1",
@@ -317,7 +331,12 @@ describe("createBridge requestRoll", () => {
     imports(bridge);
     transport.sent.length = 0;
 
-    const pending = bridge.requestRoll("cli_1", { kind: "skill", skill: "per", dc: 12 });
+    const pending = bridge.requestRoll("cli_1", {
+      kind: "skill",
+      skill: "per",
+      dc: 12,
+      mode: "normal",
+    });
     const request = lastMessage(transport) as { requestId: string };
 
     bridge.handle("cli_1", {
@@ -335,7 +354,12 @@ describe("createBridge requestRoll", () => {
     imports(bridge);
     transport.sent.length = 0;
 
-    const pending = bridge.requestRoll("cli_1", { kind: "skill", skill: "per", dc: 12 });
+    const pending = bridge.requestRoll("cli_1", {
+      kind: "skill",
+      skill: "per",
+      dc: 12,
+      mode: "normal",
+    });
     lastMessage(transport);
 
     await expect(pending).rejects.toMatchObject({ kind: "timeout" });
@@ -347,7 +371,12 @@ describe("createBridge requestRoll", () => {
     imports(bridge);
     transport.sent.length = 0;
 
-    const pending = bridge.requestRoll("cli_1", { kind: "skill", skill: "per", dc: 12 });
+    const pending = bridge.requestRoll("cli_1", {
+      kind: "skill",
+      skill: "per",
+      dc: 12,
+      mode: "normal",
+    });
     lastMessage(transport);
 
     bridge.onDisconnect("cli_1");
@@ -361,7 +390,7 @@ describe("createBridge requestRoll", () => {
     imports(bridge);
 
     await expect(
-      bridge.requestRoll("cli_1", { kind: "skill", skill: "per", dc: 12 }),
+      bridge.requestRoll("cli_1", { kind: "skill", skill: "per", dc: 12, mode: "normal" }),
     ).rejects.toMatchObject({ kind: "delivery" });
   });
 
@@ -369,7 +398,7 @@ describe("createBridge requestRoll", () => {
     const { bridge } = createTestBridge();
 
     await expect(
-      bridge.requestRoll("cli_1", { kind: "skill", skill: "per", dc: 12 }),
+      bridge.requestRoll("cli_1", { kind: "skill", skill: "per", dc: 12, mode: "normal" }),
     ).rejects.toMatchObject({ kind: "foundry" });
   });
 });

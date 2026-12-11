@@ -11,8 +11,6 @@ import {
   type Turn,
 } from "@virtual-dm/shared";
 
-import type { RollOutcome } from "../bridge";
-
 export const DM_ALIAS = "Spielleiter";
 
 export interface AcceptedDialogue {
@@ -124,22 +122,6 @@ export function buildSpeechDelivery(pc: PcSheet, actorId: string, text: string):
     speaker: { alias: pc.name, actorId, img: pc.img },
     content: toChatContent(text),
   };
-}
-
-export function buildCheckDelivery(outcome: RollOutcome): ChatDelivery {
-  const verdict = outcome.success ? "Erfolg" : "Misserfolg";
-  return {
-    speaker: { alias: DM_ALIAS, actorId: null, img: null },
-    content:
-      `<p><strong>${escapeHtml(outcome.label)}</strong>: ${outcome.total} gegen SG ${outcome.dc} – ` +
-      `<strong>${verdict}</strong>.</p>`,
-  };
-}
-
-export function formatCheckOutcome(outcome: RollOutcome): string {
-  return `${outcome.label}: ${outcome.total} gegen SG ${outcome.dc} – ${
-    outcome.success ? "Erfolg" : "Misserfolg"
-  }`;
 }
 
 /** Escape model prose and turn blank lines into paragraphs. */

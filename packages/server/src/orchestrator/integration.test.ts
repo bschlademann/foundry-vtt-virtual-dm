@@ -148,6 +148,9 @@ async function startTestServer() {
       case "startScene":
         orchestrator.startScene(client.id);
         return;
+      case "checkDecision":
+        orchestrator.handleCheckDecision(client.id, message);
+        return;
       default:
         bridge.handle(client.id, message);
     }
@@ -188,21 +191,34 @@ describe("orchestrator integration", () => {
 
     wire.send({ type: "playerAction", text: "Ich baue mich vor Brok auf." });
 
+    const offer = await wire.waitFor("checkOffer");
+    expect(offer).toMatchObject({
+      kind: "skill",
+      skill: "itm",
+      dc: 30,
+      label: "Einschüchtern",
+    });
+
+    wire.send({ type: "checkDecision", requestId: offer.requestId, choice: "advantage" });
+
     const rollRequest = await wire.waitFor("rollCheck");
     expect(rollRequest).toMatchObject({
       actorId: "ActorAelin00001",
       kind: "skill",
       skill: "itm",
       dc: 30,
+      mode: "advantage",
     });
 
     wire.send({
       type: "checkResult",
       requestId: rollRequest.requestId,
+      mode: "advantage",
       total: 18,
       die: 12,
+      dice: [12, 7],
       modifier: 6,
-      formula: "1d20 + 6",
+      formula: "2d20kh1 + 6",
       messageId: "msg-1",
     });
 
@@ -210,6 +226,8 @@ describe("orchestrator integration", () => {
       message.messages.some((delivery) => delivery.content.includes("gegen SG 30")),
     );
     expect(verdict.messages[0]?.content).toContain("Misserfolg");
+    expect(verdict.messages[0]?.content).toContain("12, 7");
+    expect(verdict.messages[0]?.content).toContain("Vorteil");
 
     wire.send({ type: "playerAction", text: "@Brok Setzt euch." });
     const spoken = await wire.waitFor("postChat", (message) =>
