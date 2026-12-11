@@ -172,7 +172,7 @@ describe("createOrchestrator", () => {
   });
 
   it("offers the clamped check and rolls only after the player decides", async () => {
-    const { orchestrator, adapter, recorded, rolls } = buildOrchestrator({
+    const { orchestrator, adapter, recorded, rolls, logs } = buildOrchestrator({
       responses: [
         {
           narration: "Brok mustert dich misstrauisch.",
@@ -183,6 +183,10 @@ describe("createOrchestrator", () => {
             dc: 99,
             reason: "Brok einschüchtern",
           },
+        },
+        {
+          narration: "Brok weicht einen Schritt zurück und senkt die Stimme.",
+          dialogue: [{ npcId: "brok", text: "Schon gut, ich höre zu." }],
         },
       ],
     });
@@ -223,13 +227,39 @@ describe("createOrchestrator", () => {
     ]);
 
     const deliveries = chatMessages(recorded);
-    expect(deliveries.at(-1)?.content).toContain("gegen SG 30");
-    expect(deliveries.at(-1)?.content).toContain("Erfolg");
-    expect(deliveries.at(-1)?.content).toContain("Wurf 20 + 79 = 99");
+    const result = deliveries.find((delivery) => delivery.content.includes("gegen SG 30"));
+    expect(result?.content).toContain("Erfolg");
+    expect(result?.content).toContain("Wurf 20 + 79 = 99");
+
+    expect(adapter.calls).toHaveLength(2);
+    const aftermathPrompt = adapter.calls[1]?.messages[0]?.content ?? "";
+    expect(adapter.calls[1]?.system).toContain("result is final");
+    expect(aftermathPrompt).toContain("# The attempt");
+    expect(aftermathPrompt).toContain("Verdict: SUCCESS");
+    expect(aftermathPrompt).toContain("d20: 20");
+
+    const consequence = deliveries.find((delivery) =>
+      delivery.content.includes("Brok weicht einen Schritt zurück"),
+    );
+    expect(consequence?.content).toContain("Brok weicht einen Schritt zurück");
+    expect(
+      deliveries.some(
+        (delivery) => delivery.speaker.alias === "Brok" && delivery.content.includes("Schon gut"),
+      ),
+    ).toBe(true);
+
+    expect(logs.some((entry) => entry.type === "checkOutcome")).toBe(true);
+    expect(
+      logs.some(
+        (entry) =>
+          entry.type === "aftermath" &&
+          entry.narration === "Brok weicht einen Schritt zurück und senkt die Stimme.",
+      ),
+    ).toBe(true);
   });
 
   it("cancels an offered check without rolling", async () => {
-    const { orchestrator, recorded, rolls } = buildOrchestrator({
+    const { orchestrator, adapter, recorded, rolls } = buildOrchestrator({
       responses: [
         {
           narration: "Die Menge hält den Atem an.",
@@ -252,10 +282,79 @@ describe("createOrchestrator", () => {
     await orchestrator.idle();
 
     expect(rolls).toEqual([]);
+    expect(adapter.calls).toHaveLength(1);
     expect(notices(recorded).join(" ")).toContain("Check abgebrochen");
     expect(chatMessages(recorded).some((delivery) => delivery.content.includes("gegen SG"))).toBe(
       false,
     );
+  });
+
+  it("keeps the dice result when the aftermath pass fails without inventing consequences", async () => {
+    const { orchestrator, recorded, logs } = buildOrchestrator({
+      responses: [
+        {
+          narration: "Brok verschränkt die Arme.",
+          dialogue: [],
+          check: { type: "skill", skill: "itm", dc: 15, reason: "Drohen" },
+        },
+        "kein json",
+      ],
+    });
+
+    await orchestrator.load();
+    orchestrator.handleAction("cli_1", "Ich drohe.");
+    await orchestrator.idle();
+
+    const offer = recorded.find((entry) => entry.message.type === "checkOffer")?.message;
+    orchestrator.handleCheckDecision("cli_1", {
+      type: "checkDecision",
+      requestId: offer?.type === "checkOffer" ? offer.requestId : "",
+      choice: "normal",
+    });
+    await orchestrator.idle();
+
+    const deliveries = chatMessages(recorded);
+    expect(deliveries.some((delivery) => delivery.content.includes("gegen SG 15"))).toBe(true);
+    expect(
+      deliveries.some((delivery) =>
+        delivery.content.includes("Konsequenz bleibt für einen Moment"),
+      ),
+    ).toBe(false);
+    expect(notices(recorded).join(" ")).toContain("keine Konsequenz");
+    expect(logs.some((entry) => entry.type === "aftermathFailed")).toBe(true);
+  });
+
+  it("feeds the aftermath into the next turn's history", async () => {
+    const { orchestrator, adapter, recorded } = buildOrchestrator({
+      responses: [
+        {
+          narration: "Brok mustert dich.",
+          dialogue: [],
+          check: { type: "skill", skill: "itm", dc: 12, reason: "Drohen" },
+        },
+        { narration: "Brok tritt zurück.", dialogue: [] },
+        { narration: "Stille kehrt ein.", dialogue: [] },
+      ],
+    });
+
+    await orchestrator.load();
+    orchestrator.handleAction("cli_1", "Ich drohe.");
+    await orchestrator.idle();
+
+    const offer = recorded.find((entry) => entry.message.type === "checkOffer")?.message;
+    orchestrator.handleCheckDecision("cli_1", {
+      type: "checkDecision",
+      requestId: offer?.type === "checkOffer" ? offer.requestId : "",
+      choice: "normal",
+    });
+    await orchestrator.idle();
+
+    orchestrator.handleAction("cli_1", "Ich warte.");
+    await orchestrator.idle();
+
+    const nextPrompt = adapter.calls[2]?.messages[0]?.content ?? "";
+    expect(nextPrompt).toContain("Consequence: Brok tritt zurück.");
+    expect(nextPrompt).toContain("Check: itm");
   });
 
   it("carries the previous turn into the next prompt", async () => {

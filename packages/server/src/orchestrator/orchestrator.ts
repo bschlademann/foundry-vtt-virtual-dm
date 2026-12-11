@@ -21,12 +21,13 @@ import {
 } from "../adventure/parser";
 import { RollError, type ImportedPc, type RollOutcome, type RollRequest } from "../bridge";
 import { LlmError } from "../llm/errors";
-import { buildOocPrompt, buildSystemPrompt } from "../llm/prompt";
-import { generateTurn, type TurnGeneration } from "../llm/turn";
+import { buildAftermathSystemPrompt, buildOocPrompt, buildSystemPrompt } from "../llm/prompt";
+import { generateAftermath, generateTurn, type TurnGeneration } from "../llm/turn";
 import type { LlmAdapter, LlmMessage } from "../llm/types";
 import { silentLogger, type Logger } from "../logger";
 import { buildCheckDelivery, formatCheckOutcome } from "../roll-format";
 import {
+  buildAftermathBriefing,
   buildOocBriefing,
   buildTurnBriefing,
   collectSceneFacts,
@@ -106,10 +107,10 @@ interface PendingCheckOffer {
 /**
  * The turn loop: player action -> context -> model -> validate -> chat.
  *
- * M5 deliberately stops before the second model pass. When the model proposes a
- * check, the narration is posted first, Foundry rolls, and the deterministic
- * verdict is appended. M6 replaces that with the two-pass flow and the full
- * context builder.
+ * A turn that proposes a check is split into two passes: the setup narration is
+ * posted first, the player chooses a roll mode, Foundry rolls, and a second,
+ * narrower model call narrates the consequences of the final result. The dice
+ * stay server/Foundry-owned; the model only ever sees the verdict.
  */
 export function createOrchestrator(options: OrchestratorOptions): Orchestrator {
   const { adapter, transport } = options;
@@ -587,6 +588,116 @@ export function createOrchestrator(options: OrchestratorOptions): Orchestrator {
     running.add(runningTask);
   };
 
+  /**
+   * Second pass: after the dice are final, ask the model only for the immediate
+   * consequence. Failures leave the posted dice result untouched; no invented
+   * outcome is ever shown.
+   */
+  const narrateAftermath = async (
+    clientId: string,
+    offer: PendingCheckOffer,
+    outcome: RollOutcome,
+  ): Promise<void> => {
+    const current = state;
+    const pc = options.getPc();
+    if (current.status !== "ready" || pc === null) {
+      logger.warn("Skipping aftermath: adventure or PC is no longer available");
+      return;
+    }
+
+    const pcId = pcDomainId(pc.foundryActorId);
+    const adventure = resolvePcReferences(current.adventure, pcId);
+    const scene = adventure.scenes.find((candidate) => candidate.id === offer.sceneId);
+    if (scene === undefined) {
+      logger.warn(`Skipping aftermath: scene "${offer.sceneId}" is missing`);
+      return;
+    }
+
+    const npcs = presentNpcs(scene, adventure);
+    const facts = collectSceneFacts(npcs, adventure.facts);
+
+    const briefing = buildAftermathBriefing({
+      campaignTitle: adventure.meta.title,
+      scene,
+      npcs,
+      facts,
+      pcId,
+      pc: pc.sheet,
+      setup: offer.historyEntry,
+      check: {
+        label: outcome.label,
+        reason: offer.check.reason,
+        dc: outcome.dc,
+        success: outcome.success,
+        mode: outcome.mode,
+        dice: outcome.dice,
+        total: outcome.total,
+        modifier: outcome.modifier,
+      },
+    });
+
+    let generation;
+    try {
+      generation = await generateAftermath(
+        adapter,
+        {
+          system: buildAftermathSystemPrompt({ language }),
+          messages: [{ role: "user", content: briefing }],
+          temperature: 0.7,
+        },
+        { logger },
+      );
+    } catch (error) {
+      logger.warn("Aftermath model call failed", error);
+      notice(
+        "Das Würfelergebnis steht. Der DM konnte die unmittelbare Konsequenz nicht erzählen.",
+        clientId,
+      );
+      await appendLog({
+        type: "aftermathFailed",
+        clientId,
+        requestId: offer.requestId,
+        sceneId: offer.sceneId,
+        message: messageOf(error),
+      });
+      return;
+    }
+
+    if (generation.fallback) {
+      notice("Das Würfelergebnis steht. Der DM konnte keine Konsequenz formulieren.", clientId);
+      await appendLog({
+        type: "aftermathFailed",
+        clientId,
+        requestId: offer.requestId,
+        sceneId: offer.sceneId,
+        errors: generation.errors,
+      });
+      return;
+    }
+
+    const accepted = acceptTurn(generation.aftermath, scene, npcs);
+    postDeliveries(buildTurnDeliveries(accepted));
+
+    const aftermathEntry: TurnHistoryEntry = {
+      kind: "aftermath",
+      action: "(aftermath)",
+      narration: accepted.narration,
+      dialogue: accepted.dialogue.map((line) => ({ name: line.npc.name, text: line.text })),
+      outcome: null,
+    };
+    history = [...history, aftermathEntry].slice(-HISTORY_WINDOW);
+
+    await appendLog({
+      type: "aftermath",
+      clientId,
+      requestId: offer.requestId,
+      sceneId: offer.sceneId,
+      narration: accepted.narration,
+      dialogue: accepted.dialogue.map((line) => ({ npcId: line.npc.id, text: line.text })),
+      usage: generation.completion.usage,
+    });
+  };
+
   const resolveOffer = async (
     clientId: string,
     offer: PendingCheckOffer,
@@ -594,8 +705,9 @@ export function createOrchestrator(options: OrchestratorOptions): Orchestrator {
   ): Promise<void> => {
     notice(`Würfle ${offer.check.label} (${rollModeLabel(mode)}) …`, clientId);
 
+    let outcome: RollOutcome;
     try {
-      const outcome = await options.requestRoll(clientId, {
+      outcome = await options.requestRoll(clientId, {
         kind: offer.check.kind,
         skill: offer.check.skill,
         ability: offer.check.ability,
@@ -628,7 +740,10 @@ export function createOrchestrator(options: OrchestratorOptions): Orchestrator {
         mode,
         message: messageOf(error),
       });
+      return;
     }
+
+    await narrateAftermath(clientId, offer, outcome);
   };
 
   const handleCheckDecision = (clientId: string, message: CheckDecisionMessage): void => {

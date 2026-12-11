@@ -1,4 +1,4 @@
-import { TurnSchema, type Turn } from "@virtual-dm/shared";
+import { TurnAftermathSchema, TurnSchema, type Turn, type TurnAftermath } from "@virtual-dm/shared";
 
 import { silentLogger, type Logger } from "../logger";
 import { extractJsonObject } from "./json";
@@ -22,6 +22,16 @@ export interface TurnGeneration {
   errors: string[];
 }
 
+export interface AftermathGeneration {
+  aftermath: TurnAftermath;
+  completion: LlmCompletion;
+  attempts: number;
+  /** True when the neutral fallback was returned instead of the model's answer. */
+  fallback: boolean;
+  /** Parser errors from every attempt, for logs and debugging. */
+  errors: string[];
+}
+
 export interface TurnGeneratorOptions {
   logger?: Logger;
   /** Total attempts including the first one. Invalid JSON gets one retry. */
@@ -35,6 +45,16 @@ export const DEFAULT_FALLBACK_TURN: Turn = {
   dialogue: [],
 };
 
+/**
+ * Neutral text used when the second pass cannot produce valid JSON. The
+ * orchestrator treats `fallback` as "do not post this" and only leaves the
+ * deterministic dice result standing.
+ */
+export const DEFAULT_FALLBACK_AFTERMATH: TurnAftermath = {
+  narration: "Die Konsequenz bleibt für einen Moment offen.",
+  dialogue: [],
+};
+
 const RETRY_INSTRUCTION = [
   "Your previous reply could not be used.",
   "Reason: {error}",
@@ -44,6 +64,26 @@ const RETRY_INSTRUCTION = [
 
 /** Parse and validate one raw model reply. Throws `TurnParseError`. */
 export function parseTurn(text: string): Turn {
+  return parseJson<Turn>(text, TurnSchema, "Turn");
+}
+
+/** Parse and validate the narrower second-pass reply. Throws `TurnParseError`. */
+export function parseAftermath(text: string): TurnAftermath {
+  return parseJson<TurnAftermath>(text, TurnAftermathSchema, "Aftermath");
+}
+
+function parseJson<T>(
+  text: string,
+  schema: {
+    safeParse(input: unknown):
+      | { success: true; data: T }
+      | {
+          success: false;
+          error: { issues: readonly { path: ReadonlyArray<PropertyKey>; message: string }[] };
+        };
+  },
+  label: string,
+): T {
   const json = extractJsonObject(text);
   if (json === null) {
     throw new TurnParseError("Die Antwort enthielt kein JSON-Objekt.");
@@ -57,10 +97,10 @@ export function parseTurn(text: string): Turn {
     throw new TurnParseError(`JSON ist ungültig: ${reason}`);
   }
 
-  const result = TurnSchema.safeParse(data);
+  const result = schema.safeParse(data);
   if (!result.success) {
     throw new TurnParseError(
-      `Turn entspricht nicht dem Schema: ${formatIssues(result.error.issues)}`,
+      `${label} entspricht nicht dem Schema: ${formatIssues(result.error.issues)}`,
     );
   }
 
@@ -113,6 +153,61 @@ export async function generateTurn(
   logger.error(`LLM produced no valid turn after ${maxAttempts} attempts; using fallback`);
   return {
     turn: options.fallbackTurn ?? DEFAULT_FALLBACK_TURN,
+    completion: lastCompletion as LlmCompletion,
+    attempts: maxAttempts,
+    fallback: true,
+    errors,
+  };
+}
+
+/**
+ * Ask the adapter for the second pass. Same retry policy as `generateTurn`, but
+ * a fallback is reported via `fallback` so the caller can leave the dice result
+ * untouched instead of posting invented consequences.
+ */
+export async function generateAftermath(
+  adapter: LlmAdapter,
+  request: LlmRequest,
+  options: TurnGeneratorOptions = {},
+): Promise<AftermathGeneration> {
+  const logger = options.logger ?? silentLogger;
+  const maxAttempts = Math.max(1, Math.min(3, options.maxAttempts ?? 2));
+  const messages = [...request.messages];
+  const errors: string[] = [];
+  let lastCompletion: LlmCompletion | null = null;
+
+  for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
+    const completion = await adapter.complete({ ...request, messages });
+    lastCompletion = completion;
+
+    try {
+      const aftermath = parseAftermath(completion.text);
+      if (attempt > 1) {
+        logger.info(`LLM returned a valid aftermath on attempt ${attempt}`);
+      }
+      return { aftermath, completion, attempts: attempt, fallback: false, errors };
+    } catch (error) {
+      if (!(error instanceof TurnParseError)) {
+        throw error;
+      }
+
+      errors.push(error.message);
+      logger.warn(
+        `LLM aftermath on attempt ${attempt}/${maxAttempts} was invalid: ${error.message}`,
+      );
+
+      if (attempt < maxAttempts) {
+        messages.push(
+          { role: "assistant", content: completion.text.slice(0, 4000) },
+          { role: "user", content: RETRY_INSTRUCTION.replace("{error}", error.message) },
+        );
+      }
+    }
+  }
+
+  logger.error(`LLM produced no valid aftermath after ${maxAttempts} attempts; using fallback`);
+  return {
+    aftermath: DEFAULT_FALLBACK_AFTERMATH,
     completion: lastCompletion as LlmCompletion,
     attempts: maxAttempts,
     fallback: true,

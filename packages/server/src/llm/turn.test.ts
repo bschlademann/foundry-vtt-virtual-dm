@@ -2,7 +2,15 @@ import { describe, expect, it } from "vitest";
 
 import { LlmError } from "./errors";
 import { createMockAdapter } from "./mock";
-import { DEFAULT_FALLBACK_TURN, TurnParseError, generateTurn, parseTurn } from "./turn";
+import {
+  DEFAULT_FALLBACK_AFTERMATH,
+  DEFAULT_FALLBACK_TURN,
+  TurnParseError,
+  generateAftermath,
+  generateTurn,
+  parseAftermath,
+  parseTurn,
+} from "./turn";
 
 const validTurn = {
   narration: "Brok mustert dich.",
@@ -97,5 +105,58 @@ describe("generateTurn", () => {
     });
 
     await expect(generateTurn(adapter, request)).rejects.toThrow(LlmError);
+  });
+});
+
+const validAftermath = {
+  narration: "Brok nickt langsam.",
+  dialogue: [{ npcId: "brok", text: "Also gut." }],
+};
+
+describe("parseAftermath", () => {
+  it("accepts narration and dialogue and strips a stray check", () => {
+    const aftermath = parseAftermath(
+      JSON.stringify({ ...validAftermath, check: { type: "skill", skill: "itm", dc: 12 } }),
+    );
+
+    expect(aftermath.narration).toBe("Brok nickt langsam.");
+    expect(aftermath).not.toHaveProperty("check");
+  });
+
+  it("rejects prose without JSON", () => {
+    expect(() => parseAftermath("Brok nickt.")).toThrow(/kein JSON/);
+  });
+});
+
+describe("generateAftermath", () => {
+  it("returns the first valid answer", async () => {
+    const adapter = createMockAdapter({ responses: [validAftermath] });
+
+    const result = await generateAftermath(adapter, request);
+
+    expect(result.fallback).toBe(false);
+    expect(result.attempts).toBe(1);
+    expect(result.aftermath.narration).toBe("Brok nickt langsam.");
+  });
+
+  it("retries once and then reports the neutral fallback", async () => {
+    const adapter = createMockAdapter({ responses: ["kein json"] });
+
+    const result = await generateAftermath(adapter, request);
+
+    expect(result.fallback).toBe(true);
+    expect(result.attempts).toBe(2);
+    expect(result.aftermath).toEqual(DEFAULT_FALLBACK_AFTERMATH);
+    expect(result.errors).toHaveLength(2);
+  });
+
+  it("does not swallow provider errors", async () => {
+    const adapter = createMockAdapter({
+      responses: () => {
+        throw new LlmError("rate_limit", "limit reached", { status: 429 });
+      },
+    });
+
+    await expect(generateAftermath(adapter, request)).rejects.toThrow(LlmError);
   });
 });

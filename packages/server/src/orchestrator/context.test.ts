@@ -4,7 +4,12 @@ import type { PcSheet } from "@virtual-dm/shared";
 import { describe, expect, it } from "vitest";
 
 import { parseAdventure, resolvePcReferences } from "../adventure/parser";
-import { buildOocBriefing, buildTurnBriefing, collectSceneFacts } from "./context";
+import {
+  buildAftermathBriefing,
+  buildOocBriefing,
+  buildTurnBriefing,
+  collectSceneFacts,
+} from "./context";
 
 const FIXTURE = new URL("../adventure/fixtures/taverne.md", import.meta.url);
 const PC_ID = "pc-ActorAelin00001";
@@ -150,6 +155,46 @@ describe("buildTurnBriefing", () => {
     expect(briefing).toContain("Targets: Brok, Mara");
     expect(briefing).toContain("Setzt euch.");
     expect(briefing).toContain("Player to Brok, Mara: Wo warst du?");
+    expect(briefing).not.toContain("# Player action");
+  });
+});
+
+describe("buildAftermathBriefing", () => {
+  it("carries the setup, the final dice and the no-new-check rule", async () => {
+    const { adventure, scene, npcs } = await tavern();
+
+    const briefing = buildAftermathBriefing({
+      campaignTitle: adventure.meta.title,
+      scene,
+      npcs,
+      facts: collectSceneFacts(npcs, adventure.facts),
+      pcId: PC_ID,
+      pc: PC_SHEET,
+      setup: {
+        kind: "action",
+        action: "Ich lehne mich über den Tisch.",
+        narration: "Brok mustert dich misstrauisch.",
+        dialogue: [{ name: "Brok", text: "Dann sag es schon." }],
+        outcome: null,
+      },
+      check: {
+        label: "Einschüchtern",
+        reason: "Brok einschüchtern",
+        dc: 15,
+        success: true,
+        mode: "advantage",
+        dice: [17, 9],
+        total: 21,
+        modifier: 4,
+      },
+    });
+
+    expect(briefing).toContain("# The attempt");
+    expect(briefing).toContain("Ich lehne mich über den Tisch.");
+    expect(briefing).toContain("Dann sag es schon.");
+    expect(briefing).toContain("d20: 17, 9 (Vorteil), total 21, modifier +4");
+    expect(briefing).toContain("Verdict: SUCCESS");
+    expect(briefing).toContain("do not propose or roll another check");
     expect(briefing).not.toContain("# Player action");
   });
 });

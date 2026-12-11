@@ -123,8 +123,12 @@ async function startTestServer() {
         check: { type: "skill", skill: "itm", dc: 99, reason: "Brok einschüchtern" },
       },
       {
-        narration: "Brok hebt den Krug.",
+        narration: "Brok hebt den Krug und nickt.",
         dialogue: [{ npcId: "brok", text: "Dann setz dich." }],
+      },
+      {
+        narration: "Brok schiebt dir einen Hocker hin.",
+        dialogue: [{ npcId: "brok", text: "Setz dich endlich." }],
       },
       "Vorteil bedeutet: Du würfelst 2d20 und nimmst den höheren Wert.",
     ],
@@ -229,6 +233,19 @@ describe("orchestrator integration", () => {
     expect(verdict.messages[0]?.content).toContain("12, 7");
     expect(verdict.messages[0]?.content).toContain("Vorteil");
 
+    const aftermath = await wire.waitFor("postChat", (message) =>
+      message.messages.some((delivery) =>
+        delivery.content.includes("Brok hebt den Krug und nickt"),
+      ),
+    );
+    expect(aftermath.messages[0]).toMatchObject({ speaker: { alias: "Spielleiter" } });
+    expect(
+      aftermath.messages.some(
+        (delivery) =>
+          delivery.speaker.alias === "Brok" && delivery.content.includes("Dann setz dich"),
+      ),
+    ).toBe(true);
+
     wire.send({ type: "playerAction", text: "@Brok Setzt euch." });
     const spoken = await wire.waitFor("postChat", (message) =>
       message.messages.some((delivery) => delivery.speaker.alias === "Aelin"),
@@ -239,7 +256,7 @@ describe("orchestrator integration", () => {
     expect(spoken.messages[0]?.content).toContain("Setzt euch.");
 
     const speechReply = await wire.waitFor("postChat", (message) =>
-      message.messages.some((delivery) => delivery.content.includes("Dann setz dich.")),
+      message.messages.some((delivery) => delivery.content.includes("Setz dich endlich.")),
     );
     expect(speechReply.messages.some((delivery) => delivery.speaker.alias === "Brok")).toBe(true);
 

@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import { loadConfig } from "../config";
 import { createLlmAdapter } from "./factory";
-import { buildSystemPrompt } from "./prompt";
+import { buildAftermathSystemPrompt, buildSystemPrompt } from "./prompt";
 
 describe("createLlmAdapter", () => {
   it("builds the mock adapter", () => {
@@ -71,5 +71,18 @@ describe("buildSystemPrompt", () => {
     const prompt = buildSystemPrompt({ language: "en" });
 
     expect(prompt).toContain("in English");
+  });
+});
+
+describe("buildAftermathSystemPrompt", () => {
+  it("forbids a second check and exposes only narration and dialogue", () => {
+    const prompt = buildAftermathSystemPrompt({ language: "de" });
+
+    expect(prompt).toContain("result is final");
+    expect(prompt).toContain("Do not propose another check");
+    expect(prompt).toContain("in German");
+    expect(prompt).toContain('"narration"');
+    expect(prompt).toContain('"dialogue"');
+    expect(prompt).not.toContain('"check"');
   });
 });

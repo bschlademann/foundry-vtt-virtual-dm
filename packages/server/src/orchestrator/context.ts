@@ -5,12 +5,13 @@ import {
   type Fact,
   type Npc,
   type PcSheet,
+  type RollMode,
   type Scene,
 } from "@virtual-dm/shared";
 
 /** One completed turn, kept only for the prompt window (not an archive). */
 export interface TurnHistoryEntry {
-  kind: "action" | "speech" | "opening";
+  kind: "action" | "speech" | "opening" | "aftermath";
   /** Action text, spoken words, or "(opening)". */
   action: string;
   /** NPC names for an addressed statement. */
@@ -51,6 +52,31 @@ export interface OocBriefing {
   npcs: Npc[];
   pc: PcSheet | null;
   question: string;
+}
+
+/** The rolled check the second pass has to narrate. */
+export interface AftermathCheck {
+  label: string;
+  reason: string;
+  dc: number;
+  success: boolean;
+  mode: RollMode;
+  dice: number[];
+  total: number;
+  modifier: number | null;
+}
+
+/** Everything the second pass needs: the setup turn plus the final dice. */
+export interface AftermathBriefing {
+  campaignTitle: string;
+  scene: Scene;
+  npcs: Npc[];
+  facts: Fact[];
+  pcId: string;
+  pc: PcSheet;
+  /** The turn whose check was just resolved; its narration is the setup. */
+  setup: TurnHistoryEntry;
+  check: AftermathCheck;
 }
 
 const HISTORY_WINDOW = 6;
@@ -141,6 +167,86 @@ export function buildTurnBriefing(briefing: TurnBriefing): string {
 }
 
 /**
+ * Build the user-role message for the second pass after a check.
+ *
+ * The model already narrated the attempt; this briefing adds the final dice and
+ * asks only for the immediate consequence. The same scene-sized slice is used so
+ * the aftermath cannot invent NPCs or facts that were not present.
+ */
+export function buildAftermathBriefing(briefing: AftermathBriefing): string {
+  const { campaignTitle, scene, npcs, facts, pcId, pc, setup, check } = briefing;
+  const lines: string[] = [];
+
+  lines.push("# Campaign", campaignTitle, "");
+
+  lines.push("# Scene");
+  lines.push(`Name: ${scene.name}`);
+  if (scene.location.length > 0) {
+    lines.push(`Location: ${scene.location}`);
+  }
+  if (scene.objective.length > 0) {
+    lines.push(`Objective: ${scene.objective}`);
+  }
+  if (scene.mood.length > 0) {
+    lines.push(`Mood: ${scene.mood}`);
+  }
+  if (scene.description.length > 0) {
+    lines.push("", scene.description);
+  }
+  lines.push("");
+
+  lines.push("# Present NPCs");
+  if (npcs.length === 0) {
+    lines.push("(none)");
+  }
+  for (const npc of npcs) {
+    lines.push(...describeNpc(npc, pc.name, pcId, facts));
+  }
+  lines.push("");
+
+  lines.push("# Player character");
+  appendPc(lines, pc, pcId);
+  lines.push("");
+
+  lines.push("# The attempt");
+  if (setup.kind === "speech") {
+    lines.push(`Player to ${setup.targets?.join(", ") || "someone"}: ${clip(setup.action)}`);
+  } else {
+    lines.push(`Player: ${clip(setup.action)}`);
+  }
+  lines.push(`DM setup: ${clip(setup.narration)}`);
+  for (const line of setup.dialogue) {
+    lines.push(`${line.name}: ${clip(line.text)}`);
+  }
+  lines.push("");
+
+  lines.push("# Final check result");
+  const reason = check.reason.trim().length > 0 ? ` (${check.reason.trim()})` : "";
+  lines.push(`${check.label} against DC ${check.dc}${reason}`);
+  lines.push(describeCheckMath(check));
+  lines.push(check.success ? "Verdict: SUCCESS" : "Verdict: FAILURE");
+  lines.push("");
+
+  lines.push("# Continuation");
+  lines.push(
+    "Narrate the immediate consequence of this exact result, starting from the moment of the roll.",
+  );
+  lines.push("Do not restate the setup and do not propose or roll another check.");
+  lines.push("Only the present NPCs may speak in dialogue.");
+
+  return lines.join("\n").trim();
+}
+
+function describeCheckMath(check: AftermathCheck): string {
+  const faces = check.dice.length > 0 ? check.dice.join(", ") : "unknown";
+  const mode =
+    check.mode === "advantage" ? "Vorteil" : check.mode === "disadvantage" ? "Nachteil" : null;
+  const modeText = mode === null ? "" : ` (${mode})`;
+  const modifierText = check.modifier === null ? "" : `, modifier ${signed(check.modifier)}`;
+  return `d20: ${faces}${modeText}, total ${check.total}${modifierText}`;
+}
+
+/**
  * Build the user-role message for an OOC question.
  *
  * Deliberately limited to public material: no secret facts, no NPC knowledge
@@ -221,6 +327,14 @@ function appendPc(lines: string[], pc: PcSheet, pcId: string | null): void {
 function appendHistory(lines: string[], history: TurnHistoryEntry[]): void {
   const recent = history.slice(-HISTORY_WINDOW);
   recent.forEach((entry, index) => {
+    if (entry.kind === "aftermath") {
+      lines.push(`${index + 1}. Consequence: ${clip(entry.narration)}`);
+      for (const line of entry.dialogue) {
+        lines.push(`   ${line.name}: ${clip(line.text)}`);
+      }
+      return;
+    }
+
     const speaker =
       entry.kind === "speech" ? `Player to ${entry.targets?.join(", ") || "someone"}` : "Player";
     lines.push(`${index + 1}. ${speaker}: ${clip(entry.action)}`);
