@@ -1,4 +1,10 @@
-import type { RollCheckMessage, ServerMessage } from "@virtual-dm/shared";
+import {
+  parseComposerInput,
+  resolveComposerTargets,
+  type RollCheckMessage,
+  type SceneNpc,
+  type ServerMessage,
+} from "@virtual-dm/shared";
 
 import { buildActorImport, listCharacterActors, type ActorOption } from "./actor";
 import { postChatLine } from "./chat";
@@ -21,6 +27,8 @@ let currentLatency: number | null = null;
 let actors: ActorOption[] = [];
 let selectedActorId = "";
 let pcLabel: string | null = null;
+let sceneTitle: string | null = null;
+let sceneNpcs: SceneNpc[] = [];
 
 function log(line: string): void {
   console.log(`${MODULE_ID} | ${line}`);
@@ -39,6 +47,8 @@ function refreshPanel(): void {
     actors,
     selectedActorId,
     pcLabel,
+    sceneTitle,
+    sceneNpcs,
   });
 }
 
@@ -155,22 +165,48 @@ function startScene(): void {
   log("Szene wird eröffnet …");
 }
 
-function sendAction(text: string): void {
+/**
+ * Validate the composer line locally so the input can stay in the field when it
+ * is invalid. The server parses the same line again and has the last word.
+ */
+function sendAction(text: string): boolean {
   const action = text.trim();
   if (action.length === 0) {
-    return;
+    return false;
+  }
+
+  const parsed = parseComposerInput(action);
+  if (parsed.kind === "invalid") {
+    log(parsed.message);
+    return false;
+  }
+
+  if (parsed.kind === "speech") {
+    const resolved = resolveComposerTargets(parsed.targets, sceneNpcs);
+    if (resolved.kind === "invalid") {
+      log(resolved.message);
+      return false;
+    }
   }
 
   const client = socket;
   if (!client || !client.connected) {
     log("Nicht verbunden – Aktion nicht gesendet.");
-    return;
+    return false;
   }
 
-  log(`[Du] ${action}`);
+  if (parsed.kind === "action") {
+    log(`[Du] ${parsed.text}`);
+  } else if (parsed.kind === "dm") {
+    log(`[Du, OOC] ${parsed.text}`);
+  }
+  // Speech is echoed by the server as a PC chat line, so it is only logged once.
+
   if (!client.send({ type: "playerAction", text: action })) {
     log("Aktion konnte nicht gesendet werden.");
+    return false;
   }
+  return true;
 }
 
 async function handleRollCheck(message: RollCheckMessage): Promise<void> {
@@ -232,6 +268,16 @@ function handleServerMessage(message: ServerMessage): void {
       log(message.text);
       return;
 
+    case "sceneState":
+      sceneTitle = message.title;
+      sceneNpcs = message.presentNpcs;
+      refreshPanel();
+      return;
+
+    case "dmAnswer":
+      log(`[DM, OOC] ${message.text}`);
+      return;
+
     case "postChat":
       for (const delivery of message.messages) {
         log(`[${delivery.speaker.alias}] ${stripHtml(delivery.content)}`);
@@ -276,9 +322,7 @@ function ensurePanel(): VirtualDmPanel {
     disconnect: () => {
       socket?.disconnect();
     },
-    send: (text) => {
-      sendAction(text);
-    },
+    send: (text) => sendAction(text),
     importActor,
     requestCheck,
     startScene,

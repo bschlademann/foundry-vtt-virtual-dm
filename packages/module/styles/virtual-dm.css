@@ -111,10 +111,16 @@
 
 .virtual-dm .vdm-input {
   display: flex;
+  flex-direction: column;
   gap: 6px;
 }
 
-.virtual-dm .vdm-input input {
+.virtual-dm .vdm-input-row {
+  display: flex;
+  gap: 6px;
+}
+
+.virtual-dm .vdm-input-row input {
   flex: 1 1 auto;
 }
 
@@ -140,4 +146,109 @@
   text-overflow: ellipsis;
   white-space: nowrap;
   opacity: 0.85;
+}
+
+.virtual-dm .vdm-scene {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  min-height: 1.2em;
+  font-size: 12px;
+}
+
+.virtual-dm .vdm-scene-title {
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.virtual-dm .vdm-scene-title--empty {
+  opacity: 0.55;
+  font-weight: 400;
+  font-style: italic;
+}
+
+.virtual-dm .vdm-scene-npcs {
+  opacity: 0.7;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.virtual-dm .vdm-hint {
+  font-size: 11px;
+  opacity: 0.5;
+  text-align: right;
+}
+
+.virtual-dm .vdm-mentions {
+  display: flex;
+  flex-direction: column;
+  max-height: 190px;
+  overflow-y: auto;
+  border: 1px solid var(--color-border-light-tertiary, #555);
+  border-radius: 4px;
+  background: rgba(0, 0, 0, 0.35);
+}
+
+.virtual-dm .vdm-mentions[hidden] {
+  display: none;
+}
+
+.virtual-dm .vdm-mention {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 5px 8px;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  text-align: left;
+  cursor: pointer;
+}
+
+.virtual-dm .vdm-mention:hover,
+.virtual-dm .vdm-mention.is-active {
+  background: rgba(255, 255, 255, 0.12);
+}
+
+.virtual-dm .vdm-mention-img,
+.virtual-dm .vdm-mention-icon {
+  width: 24px;
+  height: 24px;
+  flex: 0 0 auto;
+  border-radius: 3px;
+  object-fit: cover;
+}
+
+.virtual-dm .vdm-mention-icon {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(255, 255, 255, 0.12);
+  font-weight: 700;
+  font-size: 12px;
+}
+
+.virtual-dm .vdm-mention-name {
+  flex: 0 0 auto;
+  font-weight: 600;
+}
+
+.virtual-dm .vdm-mention-meta {
+  flex: 1 1 auto;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 11px;
+  opacity: 0.6;
+}
+
+.virtual-dm .vdm-mention-empty {
+  padding: 7px 8px;
+  font-size: 11px;
+  font-style: italic;
+  opacity: 0.6;
 }
