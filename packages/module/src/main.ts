@@ -2,6 +2,7 @@ import {
   parseComposerInput,
   resolveComposerTargets,
   type RollCheckMessage,
+  type RollChoice,
   type SceneNpc,
   type ServerMessage,
 } from "@virtual-dm/shared";
@@ -12,6 +13,7 @@ import { VirtualDmPanel } from "./panel";
 import { rollAbilityCheck, rollSkillCheck } from "./rolls";
 import { getSettings, MODULE_ID, MODULE_VERSION, registerSettings } from "./settings";
 import { VirtualDmSocket, type ConnectionState } from "./socket";
+import { speakText } from "./tts";
 
 const CHECK_SKILL = "per" as const;
 const CHECK_DC = 14;
@@ -30,9 +32,13 @@ let pcLabel: string | null = null;
 let sceneTitle: string | null = null;
 let sceneNpcs: SceneNpc[] = [];
 
-function log(line: string): void {
+function log(line: string, speaker?: string): void {
   console.log(`${MODULE_ID} | ${line}`);
-  panel?.appendLog(line);
+  if (speaker === undefined) {
+    panel?.appendLog(line);
+    return;
+  }
+  panel?.appendLog(line, speaker);
 }
 
 function refreshPanel(): void {
@@ -162,6 +168,7 @@ function startScene(): void {
     return;
   }
 
+  panel?.clearCheckOffer();
   log("Szene wird eröffnet …");
 }
 
@@ -196,15 +203,38 @@ function sendAction(text: string): boolean {
   }
 
   if (parsed.kind === "action") {
-    log(`[Du] ${parsed.text}`);
+    log(`[Du] ${parsed.text}`, "Du");
   } else if (parsed.kind === "dm") {
-    log(`[Du, OOC] ${parsed.text}`);
+    log(`[Du, OOC] ${parsed.text}`, "Du");
   }
   // Speech is echoed by the server as a PC chat line, so it is only logged once.
 
   if (!client.send({ type: "playerAction", text: action })) {
     log("Aktion konnte nicht gesendet werden.");
     return false;
+  }
+
+  panel?.clearCheckOffer();
+  return true;
+}
+
+function sendCheckDecision(requestId: string, choice: RollChoice): boolean {
+  const client = socket;
+  if (!client || !client.connected) {
+    log("Nicht verbunden – Würfelwahl nicht gesendet.");
+    return false;
+  }
+
+  const sent = client.send({ type: "checkDecision", requestId, choice });
+  if (!sent) {
+    log("Würfelwahl konnte nicht gesendet werden.");
+    return false;
+  }
+
+  if (choice !== "cancel") {
+    const label =
+      choice === "advantage" ? "Vorteil" : choice === "disadvantage" ? "Nachteil" : "normal";
+    log(`Würfelwahl: ${label}.`);
   }
   return true;
 }
@@ -217,14 +247,20 @@ async function handleRollCheck(message: RollCheckMessage): Promise<void> {
   }
 
   const label = message.skill ?? message.ability ?? "Check";
-  log(`Würfle ${label} gegen SG ${message.dc} …`);
+  const modeLabel =
+    message.mode === "advantage"
+      ? " mit Vorteil"
+      : message.mode === "disadvantage"
+        ? " mit Nachteil"
+        : "";
+  log(`Würfle ${label}${modeLabel} gegen SG ${message.dc} …`);
 
   try {
     const outcome =
       message.kind === "skill" && message.skill !== null
-        ? await rollSkillCheck(actor, message.skill, message.dc)
+        ? await rollSkillCheck(actor, message.skill, message.dc, message.mode)
         : message.ability !== null
-          ? await rollAbilityCheck(actor, message.ability, message.dc)
+          ? await rollAbilityCheck(actor, message.ability, message.dc, message.mode)
           : null;
 
     if (outcome === null) {
@@ -236,8 +272,10 @@ async function handleRollCheck(message: RollCheckMessage): Promise<void> {
     const sent = client?.send({
       type: "checkResult",
       requestId: message.requestId,
+      mode: message.mode,
       total: outcome.total,
       die: outcome.die,
+      dice: outcome.dice,
       modifier: outcome.modifier,
       formula: outcome.formula.slice(0, 200),
       messageId: outcome.messageId,
@@ -275,14 +313,28 @@ function handleServerMessage(message: ServerMessage): void {
       return;
 
     case "dmAnswer":
-      log(`[DM, OOC] ${message.text}`);
+      log(`[DM, OOC] ${message.text}`, "Spielleiter");
+      if (getSettings().ttsEnabled) {
+        speakText(message.text, "Spielleiter");
+      }
       return;
 
     case "postChat":
       for (const delivery of message.messages) {
-        log(`[${delivery.speaker.alias}] ${stripHtml(delivery.content)}`);
+        const text = stripHtml(delivery.content);
+        log(`[${delivery.speaker.alias}] ${text}`, delivery.speaker.alias);
         void postChatLine(delivery.speaker, delivery.content);
+        if (getSettings().ttsEnabled) {
+          speakText(text, delivery.speaker.alias);
+        }
       }
+      return;
+
+    case "checkOffer":
+      panel?.setCheckOffer(message);
+      log(
+        `Check-Angebot: ${message.label} gegen SG ${message.dc}. Wähle Normal, Vorteil oder Nachteil.`,
+      );
       return;
 
     case "rollCheck":
@@ -326,6 +378,7 @@ function ensurePanel(): VirtualDmPanel {
     importActor,
     requestCheck,
     startScene,
+    checkDecision: sendCheckDecision,
   });
   refreshPanel();
   return panel;

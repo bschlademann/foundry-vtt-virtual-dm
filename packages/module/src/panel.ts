@@ -4,6 +4,8 @@ import {
   isDmAlias,
   listMentionLabels,
   type ActiveMention,
+  type CheckOfferMessage,
+  type RollChoice,
   type SceneNpc,
 } from "@virtual-dm/shared";
 
@@ -30,6 +32,8 @@ export interface PanelHandlers {
   importActor(actorId: string): void;
   requestCheck(): void;
   startScene(): void;
+  /** Returns false when the decision could not be sent. */
+  checkDecision(requestId: string, choice: RollChoice): boolean;
 }
 
 const STATE_LABELS: Record<ConnectionState, string> = {
@@ -41,9 +45,32 @@ const STATE_LABELS: Record<ConnectionState, string> = {
 
 const MAX_LOG_ENTRIES = 100;
 
+/**
+ * Speaker palette for the dark log background. Every colour stays above a 4.5:1
+ * contrast ratio against `--vdm-log-bg`, so long narration remains readable.
+ */
+const SPEAKER_COLORS = [
+  "#f2b880",
+  "#8fc9ff",
+  "#93e6a0",
+  "#f3a0d0",
+  "#c9b3ff",
+  "#f5dc7a",
+  "#7fe0d2",
+  "#ff9b93",
+  "#b9c8ff",
+  "#e0b98f",
+] as const;
+
+const FIXED_SPEAKER_COLORS: Record<string, string> = {
+  Spielleiter: "#f5dc7a",
+  Du: "#8fc9ff",
+};
+
 interface LogEntry {
   time: string;
   text: string;
+  speaker?: string;
 }
 
 interface MentionOption {
@@ -104,6 +131,11 @@ export class VirtualDmPanel extends foundry.applications.api.ApplicationV2 {
   #mentionOptions: MentionOption[] = [];
   #mentionIndex = 0;
 
+  #offer: CheckOfferMessage | null = null;
+  #offerTimer: number | null = null;
+  #speakerColors = new Map<string, string>();
+  #colorIndex = 0;
+
   setHandlers(handlers: Partial<PanelHandlers>): void {
     this.#handlers = handlers;
   }
@@ -115,9 +147,49 @@ export class VirtualDmPanel extends foundry.applications.api.ApplicationV2 {
     }
   }
 
-  appendLog(text: string): void {
+  setCheckOffer(offer: CheckOfferMessage): void {
+    if (this.#offerTimer !== null) {
+      window.clearTimeout(this.#offerTimer);
+    }
+
+    this.#offer = offer;
+    const remaining = Date.parse(offer.expiresAt) - Date.now();
+    this.#offerTimer = window.setTimeout(
+      () => {
+        this.#offer = null;
+        this.#offerTimer = null;
+        if (this.rendered) {
+          void this.render();
+        }
+      },
+      Math.max(0, Math.min(remaining, 86_400_000)),
+    );
+
+    if (this.rendered) {
+      void this.render();
+    }
+  }
+
+  clearCheckOffer(requestId?: string): void {
+    if (requestId !== undefined && this.#offer?.requestId !== requestId) {
+      return;
+    }
+    if (this.#offerTimer !== null) {
+      window.clearTimeout(this.#offerTimer);
+      this.#offerTimer = null;
+    }
+    this.#offer = null;
+    if (this.rendered) {
+      void this.render();
+    }
+  }
+
+  appendLog(text: string, speaker?: string): void {
     const time = new Date().toLocaleTimeString("de-DE", { hour12: false });
-    this.#log = [...this.#log.slice(-(MAX_LOG_ENTRIES - 1)), { time, text }];
+    this.#log = [
+      ...this.#log.slice(-(MAX_LOG_ENTRIES - 1)),
+      speaker === undefined ? { time, text } : { time, text, speaker },
+    ];
     if (this.rendered) {
       void this.render();
     }
@@ -182,6 +254,20 @@ export class VirtualDmPanel extends foundry.applications.api.ApplicationV2 {
     root
       .querySelector<HTMLButtonElement>("[data-vdm-action='scene']")
       ?.addEventListener("click", () => this.#handlers.startScene?.());
+
+    root.querySelectorAll<HTMLButtonElement>("[data-vdm-check-choice]").forEach((button) => {
+      button.addEventListener("click", () => {
+        const choice = button.dataset.vdmCheckChoice as RollChoice | undefined;
+        const offer = this.#offer;
+        if (choice === undefined || offer === null) {
+          return;
+        }
+        const sent = this.#handlers.checkDecision?.(offer.requestId, choice) ?? false;
+        if (sent) {
+          this.clearCheckOffer(offer.requestId);
+        }
+      });
+    });
 
     const input = root.querySelector<HTMLInputElement>("input[name='action']");
     const mentions = root.querySelector<HTMLElement>(".vdm-mentions");
@@ -396,6 +482,47 @@ export class VirtualDmPanel extends foundry.applications.api.ApplicationV2 {
     }
   }
 
+  #colorFor(speaker: string): string {
+    const existing = this.#speakerColors.get(speaker);
+    if (existing !== undefined) {
+      return existing;
+    }
+
+    const fixed = FIXED_SPEAKER_COLORS[speaker];
+    const color = fixed ?? SPEAKER_COLORS[this.#colorIndex++ % SPEAKER_COLORS.length] ?? "#e7e7e7";
+    this.#speakerColors.set(speaker, color);
+    return color;
+  }
+
+  #buildOfferHtml(): string {
+    const offer = this.#offer;
+    if (offer === null) {
+      return "";
+    }
+
+    const reason =
+      offer.reason.trim().length > 0
+        ? `<div class="vdm-offer-reason">${escapeHtml(offer.reason)}</div>`
+        : "";
+
+    return `
+      <div class="vdm-offer" role="group" aria-label="Check-Angebot">
+        <div class="vdm-offer-head">
+          <strong>${escapeHtml(offer.label)}</strong>
+          <span>gegen SG ${offer.dc}</span>
+        </div>
+        ${reason}
+        <div class="vdm-offer-buttons">
+          <button type="button" data-vdm-check-choice="normal">Normal</button>
+          <button type="button" data-vdm-check-choice="advantage">Vorteil</button>
+          <button type="button" data-vdm-check-choice="disadvantage">Nachteil</button>
+          <button type="button" class="vdm-offer-cancel" data-vdm-check-choice="cancel">Abbrechen</button>
+        </div>
+        <div class="vdm-offer-hint">Würfelwahl – der Wurf startet erst danach.</div>
+      </div>
+    `;
+  }
+
   #buildHtml(): string {
     const {
       state,
@@ -415,7 +542,18 @@ export class VirtualDmPanel extends foundry.applications.api.ApplicationV2 {
     const logItems =
       this.#log.length > 0
         ? this.#log
-            .map(({ time, text }) => `<li><time>${time}</time>${escapeHtml(text)}</li>`)
+            .map(({ time, text, speaker }) => {
+              const color = speaker === undefined ? null : this.#colorFor(speaker);
+              const prefix = speaker === undefined ? "" : `[${speaker}] `;
+              const body =
+                speaker !== undefined && text.startsWith(prefix) ? text.slice(prefix.length) : text;
+              const label =
+                speaker === undefined || color === null
+                  ? ""
+                  : `<span class="vdm-speaker" style="color:${color}">[${escapeHtml(speaker)}]</span> `;
+              const style = color === null ? "" : ` style="border-left-color:${color}"`;
+              return `<li${style}><time>${time}</time>${label}<span class="vdm-log-text">${escapeHtml(body)}</span></li>`;
+            })
             .join("")
         : `<li class="vdm-empty">Noch keine Ereignisse.</li>`;
 
@@ -469,8 +607,9 @@ export class VirtualDmPanel extends foundry.applications.api.ApplicationV2 {
           }>Szene eröffnen</button>
           <button type="button" data-vdm-action="check" ${
             connected && pcLabel ? "" : "disabled"
-          }>Check testen</button>
+          }>Wurf-Test</button>
         </div>
+        ${this.#buildOfferHtml()}
         <ol class="vdm-log">${logItems}</ol>
         <form class="vdm-input">
           <div class="vdm-input-row">

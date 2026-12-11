@@ -5,6 +5,7 @@ export interface ModuleSettings {
   serverUrl: string;
   token: string;
   autoConnect: boolean;
+  ttsEnabled: boolean;
 }
 
 export function registerSettings(): void {
@@ -34,6 +35,15 @@ export function registerSettings(): void {
     type: Boolean,
     default: true,
   });
+
+  game.settings.register(MODULE_ID, "ttsEnabled", {
+    name: "Virtual DM: Vorlesen (TTS)",
+    hint: "Liest Erzählung, NPC-Dialog und OOC-Antworten über die Stimmen des Betriebssystems vor. Kein Modell, kein Server.",
+    scope: "client",
+    config: true,
+    type: Boolean,
+    default: false,
+  });
 }
 
 export function getSettings(): ModuleSettings {
@@ -41,5 +51,6 @@ export function getSettings(): ModuleSettings {
     serverUrl: String(game.settings.get(MODULE_ID, "serverUrl") ?? "").trim(),
     token: String(game.settings.get(MODULE_ID, "token") ?? "").trim(),
     autoConnect: Boolean(game.settings.get(MODULE_ID, "autoConnect")),
+    ttsEnabled: Boolean(game.settings.get(MODULE_ID, "ttsEnabled")),
   };
 }

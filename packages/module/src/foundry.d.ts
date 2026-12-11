@@ -28,7 +28,13 @@ interface FoundryActor {
 interface FoundryRoll {
   readonly total: number;
   readonly formula: string;
-  readonly dice?: Array<{ results?: Array<{ result?: number }> }>;
+  readonly dice?: Array<{
+    results?: Array<{
+      result?: number;
+      discarded?: boolean;
+      active?: boolean;
+    }>;
+  }>;
   evaluate(options?: Record<string, unknown>): Promise<FoundryRoll>;
   toMessage(
     data?: Record<string, unknown>,
@@ -85,7 +91,13 @@ declare class Roll implements FoundryRoll {
   constructor(formula: string, data?: Record<string, unknown>);
   readonly total: number;
   readonly formula: string;
-  readonly dice?: Array<{ results?: Array<{ result?: number }> }>;
+  readonly dice?: Array<{
+    results?: Array<{
+      result?: number;
+      discarded?: boolean;
+      active?: boolean;
+    }>;
+  }>;
   evaluate(options?: Record<string, unknown>): Promise<FoundryRoll>;
   toMessage(
     data?: Record<string, unknown>,

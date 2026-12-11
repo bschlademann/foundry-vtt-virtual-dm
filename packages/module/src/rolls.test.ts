@@ -16,9 +16,33 @@ describe("extractOutcome", () => {
     expect(extractOutcome([d20Roll(17, 13, "msg-1")])).toEqual({
       total: 17,
       die: 13,
+      dice: [13],
       modifier: 4,
       formula: "1d20 + 4",
       messageId: "msg-1",
+    });
+  });
+
+  it("keeps both d20 faces for advantage and reports the kept die", () => {
+    const roll = {
+      total: 18,
+      formula: "2d20kh1 + 6",
+      dice: [
+        {
+          results: [
+            { result: 7, discarded: true },
+            { result: 12, discarded: false },
+          ],
+        },
+      ],
+    };
+
+    expect(extractOutcome([roll])).toMatchObject({
+      total: 18,
+      die: 12,
+      dice: [7, 12],
+      modifier: 6,
+      formula: "2d20kh1 + 6",
     });
   });
 

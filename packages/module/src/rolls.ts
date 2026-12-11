@@ -1,11 +1,13 @@
-import type { AbilityKey, SkillKey } from "@virtual-dm/shared";
+import type { AbilityKey, RollMode, SkillKey } from "@virtual-dm/shared";
 
 import { SKILL_LABELS, abilityModifier, skillModifier } from "./actor";
 
 export interface RollOutcome {
   total: number;
-  /** The d20 face, when it can be read from the roll. */
+  /** The d20 face that was kept, when it can be read from the roll. */
   die: number | null;
+  /** Every d20 face; two entries for advantage/disadvantage. */
+  dice: number[];
   /** Total bonus applied to the d20, when derivable. */
   modifier: number | null;
   formula: string;
@@ -29,11 +31,12 @@ export async function rollSkillCheck(
   actor: FoundryActor,
   skill: SkillKey,
   dc: number,
+  mode: RollMode = "normal",
 ): Promise<RollOutcome> {
   const label = SKILL_LABELS[skill];
 
   const attempt = await attemptNative(label, () =>
-    actor.rollSkill?.({ skill }, { configure: false }, { create: true }),
+    actor.rollSkill?.({ skill, ...modeConfig(mode) }, { configure: false }, { create: true }),
   );
   if (attempt.status === "ok") {
     return attempt.outcome;
@@ -42,7 +45,7 @@ export async function rollSkillCheck(
     throw new Error("Foundry hat gewürfelt, aber das Ergebnis war nicht lesbar.");
   }
 
-  return genericRoll(actor, skillModifier(actor, skill), `${label} (SG ${dc})`);
+  return genericRoll(actor, skillModifier(actor, skill), `${label} (SG ${dc})`, mode);
 }
 
 /** Roll an ability check, with the same native-then-generic strategy. */
@@ -50,12 +53,13 @@ export async function rollAbilityCheck(
   actor: FoundryActor,
   ability: AbilityKey,
   dc: number,
+  mode: RollMode = "normal",
 ): Promise<RollOutcome> {
   const label = ABILITY_LABELS[ability];
   const roll = actor.rollAbilityCheck ?? actor.rollAbility;
 
   const attempt = await attemptNative(label, () =>
-    roll?.({ ability }, { configure: false }, { create: true }),
+    roll?.({ ability, ...modeConfig(mode) }, { configure: false }, { create: true }),
   );
   if (attempt.status === "ok") {
     return attempt.outcome;
@@ -64,7 +68,17 @@ export async function rollAbilityCheck(
     throw new Error("Foundry hat gewürfelt, aber das Ergebnis war nicht lesbar.");
   }
 
-  return genericRoll(actor, abilityModifier(actor, ability), `${label} (SG ${dc})`);
+  return genericRoll(actor, abilityModifier(actor, ability), `${label} (SG ${dc})`, mode);
+}
+
+function modeConfig(mode: RollMode): Record<string, boolean> {
+  if (mode === "advantage") {
+    return { advantage: true };
+  }
+  if (mode === "disadvantage") {
+    return { disadvantage: true };
+  }
+  return {};
 }
 
 const ABILITY_LABELS: Record<AbilityKey, string> = {
@@ -114,19 +128,23 @@ async function genericRoll(
   actor: FoundryActor,
   modifier: number,
   flavor: string,
+  mode: RollMode,
 ): Promise<RollOutcome> {
   const sign = modifier >= 0 ? "+" : "-";
-  const formula = `1d20 ${sign} ${Math.abs(modifier)}`;
+  const dice = mode === "advantage" ? "2d20kh1" : mode === "disadvantage" ? "2d20kl1" : "1d20";
+  const formula = `${dice} ${sign} ${Math.abs(modifier)}`;
   const roll = await new Roll(formula).evaluate();
   const message = await roll.toMessage({
     speaker: ChatMessage.getSpeaker({ actor }),
     flavor,
   });
 
-  const die = readDie(roll);
+  const diceFaces = readDice(roll);
+  const die = readKeptDie(roll) ?? diceFaces[0] ?? null;
   return {
     total: roll.total,
     die,
+    dice: diceFaces,
     modifier: die !== null ? roll.total - die : modifier,
     formula: roll.formula,
     messageId: typeof message.id === "string" ? message.id : null,
@@ -154,11 +172,13 @@ export function extractOutcome(result: unknown): RollOutcome | null {
       continue;
     }
 
-    const die = readDie(roll);
+    const dice = readDice(roll);
+    const die = readKeptDie(roll) ?? dice[0] ?? null;
     const parentId = roll.parent?.id;
     return {
       total,
       die,
+      dice,
       modifier: die !== null ? total - die : null,
       formula: typeof roll.formula === "string" ? roll.formula : "",
       messageId:
@@ -199,9 +219,28 @@ function collectSource(value: unknown, inheritedId: string | null = null): RollS
   return { rolls: [value], messageId: id };
 }
 
-function readDie(roll: FoundryRoll | null | undefined): number | null {
-  const die = roll?.dice?.[0]?.results?.[0]?.result;
-  return typeof die === "number" && Number.isFinite(die) ? die : null;
+function readDice(roll: FoundryRoll | null | undefined): number[] {
+  const values: number[] = [];
+  for (const term of roll?.dice ?? []) {
+    for (const result of term.results ?? []) {
+      if (typeof result.result === "number" && Number.isFinite(result.result)) {
+        values.push(result.result);
+      }
+    }
+  }
+  return values.slice(0, 5);
+}
+
+/** The die Foundry kept, which is the meaningful face for advantage/disadvantage. */
+function readKeptDie(roll: FoundryRoll | null | undefined): number | null {
+  const term = roll?.dice?.[0];
+  const kept = term?.results?.find(
+    (result) => result.discarded !== true && typeof result.result === "number",
+  );
+  if (kept !== undefined && typeof kept.result === "number") {
+    return kept.result;
+  }
+  return readDice(roll)[0] ?? null;
 }
 
 function lastMessageId(): string | null {
