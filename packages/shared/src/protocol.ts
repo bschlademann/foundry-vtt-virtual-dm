@@ -8,7 +8,7 @@ import { z } from "zod";
  * module never trusts the server, so both directions are validated.
  */
 
-export const PROTOCOL_VERSION = 1 as const;
+export const PROTOCOL_VERSION = 2 as const;
 
 const versionString = z.string().min(1).max(64);
 const idString = z.string().min(1).max(128);
@@ -303,6 +303,30 @@ export const NoticeMessageSchema = z.object({
   text: z.string().min(1).max(2000),
 });
 
+/**
+ * The current scene and the NPCs the panel may offer in the `@` dropdown.
+ * Sent after a successful hello and whenever the scene becomes known.
+ */
+export const SceneNpcSchema = z.object({
+  id: idString,
+  name: labelString,
+  occupation: z.string().max(200),
+  img: z.string().max(1000).nullable(),
+});
+
+export const SceneStateMessageSchema = z.object({
+  type: z.literal("sceneState"),
+  sceneId: idString.nullable(),
+  title: labelString.nullable(),
+  presentNpcs: z.array(SceneNpcSchema).max(50),
+});
+
+/** A plain-text out-of-character answer. The panel shows it, Foundry chat does not. */
+export const DmAnswerMessageSchema = z.object({
+  type: z.literal("dmAnswer"),
+  text: z.string().trim().min(1).max(8000),
+});
+
 export const ServerMessageSchema = z.discriminatedUnion("type", [
   WelcomeMessageSchema,
   PongMessageSchema,
@@ -310,6 +334,8 @@ export const ServerMessageSchema = z.discriminatedUnion("type", [
   RollCheckMessageSchema,
   PostChatMessageSchema,
   NoticeMessageSchema,
+  SceneStateMessageSchema,
+  DmAnswerMessageSchema,
 ]);
 
 export type WelcomeMessage = z.infer<typeof WelcomeMessageSchema>;
@@ -320,4 +346,7 @@ export type ChatSpeaker = z.infer<typeof ChatSpeakerSchema>;
 export type ChatDelivery = z.infer<typeof ChatDeliverySchema>;
 export type PostChatMessage = z.infer<typeof PostChatMessageSchema>;
 export type NoticeMessage = z.infer<typeof NoticeMessageSchema>;
+export type SceneNpc = z.infer<typeof SceneNpcSchema>;
+export type SceneStateMessage = z.infer<typeof SceneStateMessageSchema>;
+export type DmAnswerMessage = z.infer<typeof DmAnswerMessageSchema>;
 export type ServerMessage = z.infer<typeof ServerMessageSchema>;

@@ -225,4 +225,33 @@ describe("ServerMessageSchema", () => {
     const notice = { type: "notice", text: "PC importiert: Aelin" };
     expect(ServerMessageSchema.parse(notice)).toEqual(notice);
   });
+
+  it("accepts scene state with present NPCs", () => {
+    const sceneState = {
+      type: "sceneState",
+      sceneId: "taverne",
+      title: "Taverne „Zum Grünen Drachen“",
+      presentNpcs: [{ id: "brok", name: "Brok", occupation: "Söldner", img: null }],
+    };
+    expect(ServerMessageSchema.parse(sceneState)).toEqual(sceneState);
+  });
+
+  it("accepts an empty scene state", () => {
+    const sceneState = {
+      type: "sceneState",
+      sceneId: null,
+      title: null,
+      presentNpcs: [],
+    };
+    expect(ServerMessageSchema.parse(sceneState)).toEqual(sceneState);
+  });
+
+  it("accepts an out-of-character answer", () => {
+    const answer = { type: "dmAnswer", text: "Vorteil bedeutet: 2d20, den höheren Wert." };
+    expect(ServerMessageSchema.parse(answer)).toEqual(answer);
+  });
+
+  it("rejects an empty out-of-character answer", () => {
+    expect(ServerMessageSchema.safeParse({ type: "dmAnswer", text: "   " }).success).toBe(false);
+  });
 });
