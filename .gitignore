@@ -9,6 +9,7 @@ coverage/
 
 # local working notes
 notes.md
+notes-chat.md
 
 *.log
 campaigns/*/log/
