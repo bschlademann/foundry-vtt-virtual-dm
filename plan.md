@@ -646,13 +646,19 @@ BASE_URL=http://127.0.0.1:11434/v1
 
 M2 und M3 sind die größten technischen Risiken und laufen bewusst früh, teilweise parallel.
 
-**Stand:** M0–M4 umgesetzt. M1/M2 sind im Foundry abgenommen (Panel,
+**Stand:** M0–M5 umgesetzt. M1/M2 sind im Foundry abgenommen (Panel,
 PC-Import, server-getriggerter Check mit genau einer dnd5e-Würfelkarte,
 DM-Auswertung im Chat). M3 ist verifiziert: Ein echter Big-Pickle-Call über den
 Session-Adapter liefert ein valides Turn-JSON (`fallback: false`, 1 Versuch).
 M4 ist getestet: Domain-Schemas, Campaign-Store mit atomaren JSON-Writes und
 JSONL-Log sowie der Markdown-Mini-Parser; die Taverne-Fixture parst ohne
-Warnungen. Nächster Schritt: M5 (Orchestrator + MockAdapter).
+Warnungen. M5 ist getestet: Der Orchestrator lädt `adventure.md`, baut das
+szenengroße Kontextfenster, validiert den Turn-Contract, filtert Dialoge auf
+anwesende NPCs, klemmt SG auf 5–30, fordert Würfe über die Bridge an und
+protokolliert Aktionen und Turns; ein Integrationstest spielt Import,
+Szenenstart, Spieleraktion und Foundry-gewürfelten Check über den echten
+WebSocket-Hub durch. Nächster Schritt: M6 (Context-Builder, Two-Pass, echter
+LLM-Turn im Foundry-Ablauf).
 
 ---
 

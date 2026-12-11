@@ -106,9 +106,41 @@ es einen Retry mit Fehlermeldung, danach einen sicheren Fallback-Turn. Ein
 `LLM rate_limit` im Generate-Modus ist kein Codefehler, sondern die Free-Quote
 des Endpoints.
 
+### M5 ausprobieren (Taverne mit dem Orchestrator)
+
+1. Kampagnenordner aus der Taverne-Fixture anlegen:
+
+   ```bash
+   pnpm --filter @virtual-dm/server seed:tavern
+   ```
+
+   Das schreibt `campaign.json` und `adventure.md` nach `CAMPAIGN_DIR`
+   (Default: `campaigns/fluesterwald`).
+
+2. In `.env` `MODEL_PROVIDER=opencode`, `MODEL=big-pickle` und
+   `CAMPAIGN_DIR=./campaigns/fluesterwald` setzen (relativ zur `.env`-Datei).
+
+3. Server starten (`pnpm dev:server`), Modul bauen (`pnpm build:module`) und
+   Foundry neu laden.
+
+4. Im Panel verbinden, einen Charakter importieren und **Szene eröffnen**
+   klicken. Danach Aktionen in das Eingabefeld schreiben.
+
+Der Server baut aus Szene, anwesenden NPCs, OGAS, Beziehungen und Wissen ein
+Kontextfenster, fragt das Modell nach einem Turn und validiert die Antwort.
+Erzählung und NPC-Dialog erscheinen im Panel und als Chat-Nachrichten in
+Foundry. Vorgeschlagene Checks würfelt Foundry; Erfolg/Misserfolg leitet der
+Server aus dem gemeldeten Ergebnis ab. Das Modell schreibt nur Prosa und
+schlägt Checks vor – es würfelt nie selbst.
+
+M5 ist bewusst einpassig: Nach einem Wurf folgt die deterministische
+Auswertung, noch keine zweite Erzählung (M6). Vorschläge des Modells zu
+Beziehungen, Wissen oder Szenenwechsel werden protokolliert, aber erst in M7
+angewendet.
+
 ## Status
 
-Aktuell: **M0–M4** abgeschlossen. M1/M2 sind in der Foundry-Desktop-App
+Aktuell: **M0–M5** abgeschlossen. M1/M2 sind in der Foundry-Desktop-App
 abgenommen (PC-Import über `actor.toObject()`, normalisierte Charakter-Sicht,
 server-getriggerter Skill-Check mit genau einer dnd5e-Würfelkarte, DM-Auswertung
 im Chat). **M3** ist verifiziert: Ein echter Big-Pickle-Call über den
@@ -116,5 +148,11 @@ Session-Adapter liefert ein valides Turn-JSON (`fallback: false`, 1 Versuch).
 **M4** ist umgesetzt und getestet: Domain-Schemas für Kampagne, PC, NPCs,
 Beziehungen, Wissen, Fakten und Szenen; ein dateibasierter Campaign-Store mit
 atomaren JSON-Writes und JSONL-Log; ein Foundry-unabhängiger Markdown-Parser,
-gegen die Taverne-Fixture getestet. Die Fixture parst ohne Warnungen. Nächster
-Schritt: **M5** (Orchestrator + MockAdapter).
+gegen die Taverne-Fixture getestet. Die Fixture parst ohne Warnungen.
+**M5** ist umgesetzt und getestet: Der Orchestrator lädt `adventure.md`, baut
+ein szenengroßes Kontextfenster, validiert den Turn-Contract, filtert Dialoge
+auf anwesende NPCs, klemmt SG auf 5–30, fordert Würfe über die Bridge an und
+protokolliert Aktionen und Turns. Ein Integrationstest führt Import,
+Szenenstart, Spieleraktion und Foundry-gewürfelten Check über den echten
+WebSocket-Hub aus. Nächster Schritt: **M6** (Context-Builder, Two-Pass,
+echter LLM-Turn im Foundry-Ablauf).
