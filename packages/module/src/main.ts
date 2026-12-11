@@ -140,6 +140,39 @@ function requestCheck(): void {
   }
 }
 
+function startScene(): void {
+  const client = socket;
+  if (!client || !client.connected) {
+    log("Nicht verbunden – Szene kann nicht eröffnet werden.");
+    return;
+  }
+
+  if (!client.send({ type: "startScene" })) {
+    log("Szene konnte nicht eröffnet werden.");
+    return;
+  }
+
+  log("Szene wird eröffnet …");
+}
+
+function sendAction(text: string): void {
+  const action = text.trim();
+  if (action.length === 0) {
+    return;
+  }
+
+  const client = socket;
+  if (!client || !client.connected) {
+    log("Nicht verbunden – Aktion nicht gesendet.");
+    return;
+  }
+
+  log(`[Du] ${action}`);
+  if (!client.send({ type: "playerAction", text: action })) {
+    log("Aktion konnte nicht gesendet werden.");
+  }
+}
+
 async function handleRollCheck(message: RollCheckMessage): Promise<void> {
   const actor = game.actors.get(message.actorId);
   if (!actor) {
@@ -244,11 +277,11 @@ function ensurePanel(): VirtualDmPanel {
       socket?.disconnect();
     },
     send: (text) => {
-      log(`[Du] ${text}`);
-      log("Spieleraktionen werden erst in M5 an den Orchestrator angebunden.");
+      sendAction(text);
     },
     importActor,
     requestCheck,
+    startScene,
   });
   refreshPanel();
   return panel;

@@ -17,6 +17,7 @@ export interface PanelHandlers {
   send(text: string): void;
   importActor(actorId: string): void;
   requestCheck(): void;
+  startScene(): void;
 }
 
 const STATE_LABELS: Record<ConnectionState, string> = {
@@ -45,8 +46,9 @@ const EMPTY_VIEW: PanelView = {
 /**
  * The in-Foundry chat panel for the virtual DM.
  *
- * M2 scope: connection status, PC import, a server-triggered test check and the
- * event log. Free-form player actions arrive with the orchestrator (M5).
+ * Connection status, PC import, scene start, a server-triggered test check and
+ * the event log. Free-form player actions go to the orchestrator as
+ * `playerAction` messages.
  */
 export class VirtualDmPanel extends foundry.applications.api.ApplicationV2 {
   static override DEFAULT_OPTIONS = {
@@ -141,6 +143,10 @@ export class VirtualDmPanel extends foundry.applications.api.ApplicationV2 {
       .querySelector<HTMLButtonElement>("[data-vdm-action='check']")
       ?.addEventListener("click", () => this.#handlers.requestCheck?.());
 
+    root
+      .querySelector<HTMLButtonElement>("[data-vdm-action='scene']")
+      ?.addEventListener("click", () => this.#handlers.startScene?.());
+
     root.querySelector<HTMLFormElement>("form.vdm-input")?.addEventListener("submit", (event) => {
       event.preventDefault();
       const input = root.querySelector<HTMLInputElement>("input[name='action']");
@@ -209,6 +215,9 @@ export class VirtualDmPanel extends foundry.applications.api.ApplicationV2 {
         <div class="vdm-pc-status">
           <span class="vdm-pc-label">${pcLabel ? escapeHtml(pcLabel) : "Kein PC importiert"}</span>
           <span class="vdm-spacer"></span>
+          <button type="button" data-vdm-action="scene" ${
+            connected && pcLabel ? "" : "disabled"
+          }>Szene eröffnen</button>
           <button type="button" data-vdm-action="check" ${
             connected && pcLabel ? "" : "disabled"
           }>Check testen</button>
