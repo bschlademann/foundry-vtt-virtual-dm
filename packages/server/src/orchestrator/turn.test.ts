@@ -1,0 +1,149 @@
+import { readFile } from "node:fs/promises";
+
+import { NpcSchema, type Turn } from "@virtual-dm/shared";
+import { describe, expect, it } from "vitest";
+
+import { parseAdventure, resolvePcReferences } from "../adventure/parser";
+import {
+  acceptTurn,
+  buildCheckDelivery,
+  buildTurnDeliveries,
+  formatCheckOutcome,
+  toChatContent,
+} from "./turn";
+
+const FIXTURE = new URL("../adventure/fixtures/taverne.md", import.meta.url);
+
+async function tavern() {
+  const adventure = resolvePcReferences(
+    parseAdventure(await readFile(FIXTURE, "utf8")),
+    "pc-ActorAelin00001",
+  );
+  const scene = adventure.scenes.find((candidate) => candidate.id === "taverne");
+  if (scene === undefined) {
+    throw new Error("Fixture has no tavern scene");
+  }
+  const npcs = scene.presentNpcIds
+    .map((id) => adventure.npcs.find((npc) => npc.id === id))
+    .filter((npc) => npc !== undefined);
+  return { scene, npcs };
+}
+
+describe("acceptTurn", () => {
+  it("keeps known, present NPCs and drops everyone else", async () => {
+    const { scene, npcs } = await tavern();
+    const turn: Turn = {
+      narration: "  Brok hebt den Kopf.  ",
+      dialogue: [
+        { npcId: "brok", text: "  Was willst du?  " },
+        { npcId: "vael", text: " " },
+        { npcId: "unbekannt", text: "Hallo." },
+      ],
+    };
+
+    const accepted = acceptTurn(turn, scene, npcs);
+
+    expect(accepted.narration).toBe("Brok hebt den Kopf.");
+    expect(accepted.dialogue).toEqual([
+      { npc: expect.objectContaining({ id: "brok" }), text: "Was willst du?" },
+    ]);
+    expect(accepted.warnings).toContain(
+      'Dropped dialogue from NPC "unbekannt" who is not present in the scene.',
+    );
+    expect(accepted.check).toBeNull();
+  });
+
+  it("clamps the DC and fills in a default reason", async () => {
+    const { scene, npcs } = await tavern();
+    const turn: Turn = {
+      narration: "Du stemmst dich gegen die Tür.",
+      dialogue: [],
+      check: { type: "ability", ability: "str", dc: 99, reason: "   " },
+    };
+
+    const accepted = acceptTurn(turn, scene, npcs);
+
+    expect(accepted.check).toEqual({
+      kind: "ability",
+      skill: null,
+      ability: "str",
+      dc: 30,
+      reason: "Stärke gegen SG 30",
+      label: "Stärke",
+    });
+    expect(accepted.warnings).toContain("Clamped check DC 99 to 30.");
+  });
+
+  it("accepts a minimal check without warnings", async () => {
+    const { scene, npcs } = await tavern();
+    const turn: Turn = {
+      narration: "Mara mustert dich.",
+      dialogue: [],
+      check: { type: "skill", skill: "per", dc: 13, reason: "Mara überzeugen" },
+    };
+
+    const accepted = acceptTurn(turn, scene, npcs);
+
+    expect(accepted.warnings).toEqual([]);
+    expect(accepted.check).toMatchObject({ kind: "skill", skill: "per", dc: 13 });
+  });
+});
+
+describe("buildTurnDeliveries", () => {
+  it("uses the DM alias for narration and the NPC actor for dialogue", async () => {
+    const npc = NpcSchema.parse({
+      id: "brok",
+      name: "Brok",
+      foundryActorId: "ActorBrok0000001",
+      img: "brok.webp",
+      ogas: {},
+      description: "",
+      knowledge: [],
+      relationships: [],
+      secrets: [],
+    });
+
+    const deliveries = buildTurnDeliveries({
+      narration: "Der Krug landet hart.",
+      dialogue: [{ npc, text: "Hör auf zu starren." }],
+      check: null,
+      warnings: [],
+    });
+
+    expect(deliveries[0]).toEqual({
+      speaker: { alias: "Spielleiter", actorId: null, img: null },
+      content: "<p>Der Krug landet hart.</p>",
+    });
+    expect(deliveries[1]).toEqual({
+      speaker: { alias: "Brok", actorId: "ActorBrok0000001", img: "brok.webp" },
+      content: "<p>Hör auf zu starren.</p>",
+    });
+  });
+});
+
+describe("check chat helpers", () => {
+  it("formats the deterministic verdict for chat and the history window", () => {
+    const outcome = {
+      requestId: "chk_1",
+      dc: 15,
+      label: "Einschüchtern",
+      total: 12,
+      die: 10,
+      modifier: 2,
+      formula: "1d20 + 2",
+      messageId: null,
+      success: false,
+    };
+
+    expect(formatCheckOutcome(outcome)).toBe("Einschüchtern: 12 gegen SG 15 – Misserfolg");
+    expect(buildCheckDelivery(outcome).content).toContain("<strong>Misserfolg</strong>");
+  });
+});
+
+describe("toChatContent", () => {
+  it("escapes model text and separates paragraphs", () => {
+    expect(toChatContent('<script>alert("x")</script>\n\nZweiter Absatz')).toBe(
+      "<p>&lt;script&gt;alert(&quot;x&quot;)&lt;/script&gt;</p><p>Zweiter Absatz</p>",
+    );
+  });
+});

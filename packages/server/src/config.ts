@@ -1,3 +1,5 @@
+import { resolve } from "node:path";
+
 export type ModelProvider = "mock" | "opencode" | "openai-compatible";
 
 /** How the OpenCode adapter talks to the local service. */
@@ -32,6 +34,16 @@ const OPENCODE_MODES: readonly OpenCodeMode[] = ["session", "generate"];
 const LOG_LEVELS: readonly LogLevel[] = ["debug", "info", "warn", "error"];
 
 const DEFAULT_PORT = 8787;
+const DEFAULT_CAMPAIGN_DIR = "./campaigns/fluesterwald";
+
+export interface LoadConfigOptions {
+  /**
+   * Base for a relative `CAMPAIGN_DIR`. The entry point passes the directory of
+   * the loaded `.env` file so `pnpm --filter` (which runs in `packages/server`)
+   * still resolves the repo-root campaign folder.
+   */
+  baseDir?: string;
+}
 
 /**
  * Load server configuration from environment variables.
@@ -39,7 +51,10 @@ const DEFAULT_PORT = 8787;
  * Takes the environment as an argument so it can be tested without mutating
  * `process.env`, and fails fast on values the server cannot work with.
  */
-export function loadConfig(env: Record<string, string | undefined> = process.env): ServerConfig {
+export function loadConfig(
+  env: Record<string, string | undefined> = process.env,
+  options: LoadConfigOptions = {},
+): ServerConfig {
   const modelProvider = (env.MODEL_PROVIDER ?? "opencode") as ModelProvider;
   if (!PROVIDERS.includes(modelProvider)) {
     throw new Error(
@@ -62,7 +77,10 @@ export function loadConfig(env: Record<string, string | undefined> = process.env
   return {
     port: parsePort(env.PORT),
     token: env.TOKEN ?? "",
-    campaignDir: env.CAMPAIGN_DIR ?? "./campaigns/fluesterwald",
+    campaignDir: resolve(
+      options.baseDir ?? process.cwd(),
+      env.CAMPAIGN_DIR ?? DEFAULT_CAMPAIGN_DIR,
+    ),
     modelProvider,
     model: env.MODEL ?? "big-pickle",
     ...(env.BASE_URL ? { baseUrl: env.BASE_URL } : {}),

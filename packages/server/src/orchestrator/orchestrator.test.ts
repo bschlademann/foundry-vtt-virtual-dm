@@ -1,0 +1,287 @@
+import { readFile } from "node:fs/promises";
+
+import type { ChatDelivery, PcSheet, ServerMessage } from "@virtual-dm/shared";
+import { describe, expect, it } from "vitest";
+
+import type { ImportedPc, RollOutcome, RollRequest } from "../bridge";
+import { createMockAdapter, type MockScript } from "../llm/mock";
+import { silentLogger } from "../logger";
+import { pcDomainId, createOrchestrator } from "./orchestrator";
+
+const FIXTURE = new URL("../adventure/fixtures/taverne.md", import.meta.url);
+
+const PC_SHEET: PcSheet = {
+  name: "Aelin",
+  img: null,
+  level: 3,
+  classes: ["Schurkin"],
+  species: "Halbelf",
+  hp: { value: 21, max: 24, temp: 0 },
+  ac: 15,
+  profBonus: 2,
+  abilities: { str: 10, dex: 16, con: 12, int: 13, wis: 12, cha: 14 },
+  saves: { dex: { total: 5, proficient: 1 }, int: { total: 3, proficient: 1 } },
+  skills: [
+    { key: "ste", ability: "dex", total: 7, proficient: 2, passive: null },
+    { key: "per", ability: "cha", total: 6, proficient: 1, passive: null },
+  ],
+  items: [{ name: "Dolch", type: "weapon", quantity: 1, equipped: true }],
+};
+
+const IMPORTED_PC: ImportedPc = {
+  foundryActorId: "ActorAelin00001",
+  importedAt: "2026-01-01T00:00:00.000Z",
+  sheet: PC_SHEET,
+  raw: null,
+};
+
+interface Recorded {
+  clientId: string | null;
+  message: ServerMessage;
+}
+
+function createTransport(): {
+  transport: {
+    sendTo(clientId: string, message: ServerMessage): boolean;
+    broadcast(message: ServerMessage): number;
+  };
+  recorded: Recorded[];
+} {
+  const recorded: Recorded[] = [];
+  return {
+    recorded,
+    transport: {
+      sendTo(clientId, message) {
+        recorded.push({ clientId, message });
+        return true;
+      },
+      broadcast(message) {
+        recorded.push({ clientId: null, message });
+        return 1;
+      },
+    },
+  };
+}
+
+function chatMessages(recorded: Recorded[]): ChatDelivery[] {
+  return recorded.flatMap((entry) =>
+    entry.message.type === "postChat" ? entry.message.messages : [],
+  );
+}
+
+function notices(recorded: Recorded[]): string[] {
+  return recorded.flatMap((entry) => (entry.message.type === "notice" ? [entry.message.text] : []));
+}
+
+async function readFixture(): Promise<string> {
+  return readFile(FIXTURE, "utf8");
+}
+
+function buildOrchestrator(options: {
+  responses: MockScript;
+  pc?: ImportedPc | null;
+  adventure?: string | null;
+  rolls?: RollRequest[];
+}) {
+  const adapter = createMockAdapter({ responses: options.responses });
+  const { transport, recorded } = createTransport();
+  const rolls = options.rolls ?? [];
+  const logs: Record<string, unknown>[] = [];
+
+  const orchestrator = createOrchestrator({
+    adapter,
+    transport,
+    getPc: () => (options.pc === undefined ? IMPORTED_PC : options.pc),
+    requestRoll: (clientId, request) => {
+      rolls.push(request);
+      const outcome: RollOutcome = {
+        requestId: "chk_test",
+        dc: request.dc,
+        label: request.skill ?? request.ability ?? "Check",
+        total: 99,
+        die: 20,
+        modifier: 79,
+        formula: "1d20 + 79",
+        messageId: "msg-1",
+        success: true,
+      };
+      return Promise.resolve(outcome);
+    },
+    readAdventure: () =>
+      options.adventure === undefined ? readFixture() : Promise.resolve(options.adventure),
+    appendLog: (entry) => {
+      logs.push(entry);
+      return Promise.resolve();
+    },
+    logger: silentLogger,
+  });
+
+  return { orchestrator, adapter, recorded, rolls, logs };
+}
+
+describe("createOrchestrator", () => {
+  it("marks the adventure as loaded after parsing the fixture", async () => {
+    const { orchestrator, logs } = buildOrchestrator({ responses: [] });
+
+    await orchestrator.load();
+
+    expect(orchestrator.loaded).toBe(true);
+    expect(logs).toEqual([]);
+  });
+
+  it("reports a missing adventure instead of throwing", async () => {
+    const { orchestrator, recorded } = buildOrchestrator({ responses: [], adventure: null });
+
+    await orchestrator.load();
+    orchestrator.startScene("cli_1");
+    await orchestrator.idle();
+
+    expect(orchestrator.loaded).toBe(false);
+    expect(notices(recorded).join(" ")).toContain("Kein Abenteuer geladen");
+  });
+
+  it("opens the scene with DM narration and only present NPC dialogue", async () => {
+    const { orchestrator, recorded } = buildOrchestrator({
+      responses: [
+        {
+          narration: "Der Regen prasselt gegen die Fenster.",
+          dialogue: [
+            { npcId: "brok", text: "Was starrst du so?" },
+            { npcId: "fremder", text: "Ich bin gar nicht hier." },
+          ],
+        },
+      ],
+    });
+
+    await orchestrator.load();
+    orchestrator.startScene("cli_1");
+    await orchestrator.idle();
+
+    const deliveries = chatMessages(recorded);
+    expect(deliveries).toHaveLength(2);
+    expect(deliveries[0]).toMatchObject({
+      speaker: { alias: "Spielleiter", actorId: null, img: null },
+    });
+    expect(deliveries[1]).toMatchObject({
+      speaker: { alias: "Brok" },
+    });
+    expect(deliveries[1]?.content).toContain("Was starrst du so?");
+    expect(deliveries.some((delivery) => delivery.content.includes("gar nicht hier"))).toBe(false);
+  });
+
+  it("sends the player action, clamped check and verdict through the turn", async () => {
+    const { orchestrator, adapter, recorded, rolls } = buildOrchestrator({
+      responses: [
+        {
+          narration: "Brok mustert dich misstrauisch.",
+          dialogue: [{ npcId: "brok", text: "Dann sag es schon." }],
+          check: {
+            type: "skill",
+            skill: "itm",
+            dc: 99,
+            reason: "Brok einschüchtern",
+          },
+        },
+      ],
+    });
+
+    await orchestrator.load();
+    orchestrator.handleAction("cli_1", "Ich lehne mich über den Tisch.");
+    await orchestrator.idle();
+
+    expect(rolls).toEqual([
+      { kind: "skill", skill: "itm", ability: null, dc: 30, reason: "Brok einschüchtern" },
+    ]);
+    expect(adapter.calls).toHaveLength(1);
+    expect(adapter.calls[0]?.messages[0]?.content).toContain("Ich lehne mich über den Tisch.");
+
+    const deliveries = chatMessages(recorded);
+    expect(deliveries.at(-1)?.content).toContain("gegen SG 30");
+    expect(deliveries.at(-1)?.content).toContain("Erfolg");
+  });
+
+  it("carries the previous turn into the next prompt", async () => {
+    const { orchestrator, adapter } = buildOrchestrator({
+      responses: [
+        { narration: "Die Tür fällt ins Schloss.", dialogue: [] },
+        { narration: "Mara hebt den Kopf.", dialogue: [] },
+      ],
+    });
+
+    await orchestrator.load();
+    orchestrator.handleAction("cli_1", "Ich schließe die Tür.");
+    await orchestrator.idle();
+    orchestrator.handleAction("cli_1", "Ich gehe zum Tresen.");
+    await orchestrator.idle();
+
+    const secondBriefing = adapter.calls[1]?.messages[0]?.content ?? "";
+    expect(secondBriefing).toContain("Recent turns");
+    expect(secondBriefing).toContain("Die Tür fällt ins Schloss.");
+    expect(secondBriefing).toContain("Ich gehe zum Tresen.");
+  });
+
+  it("refuses a second turn while the first is still running", async () => {
+    const { orchestrator, recorded } = buildOrchestrator({
+      responses: [{ narration: "Der DM denkt nach.", dialogue: [] }],
+    });
+
+    await orchestrator.load();
+    orchestrator.startScene("cli_1");
+    orchestrator.handleAction("cli_1", "Zu früh.");
+    await orchestrator.idle();
+
+    expect(notices(recorded).join(" ")).toContain("denkt noch");
+  });
+
+  it("asks for a PC import before opening the scene", async () => {
+    const { orchestrator, recorded } = buildOrchestrator({ responses: [], pc: null });
+
+    orchestrator.startScene("cli_1");
+    await orchestrator.idle();
+
+    expect(notices(recorded).join(" ")).toContain("Kein Charakter importiert");
+  });
+
+  it("uses the fallback turn when the model never returns valid JSON", async () => {
+    const { orchestrator, recorded, logs } = buildOrchestrator({
+      responses: ["kein json"],
+    });
+
+    await orchestrator.load();
+    orchestrator.startScene("cli_1");
+    await orchestrator.idle();
+
+    const deliveries = chatMessages(recorded);
+    expect(deliveries).toHaveLength(1);
+    expect(deliveries[0]?.content).toContain("nicht verstanden");
+    expect(logs.some((entry) => entry.type === "turn" && entry.fallback === true)).toBe(true);
+  });
+
+  it("logs actions and turns into the campaign log", async () => {
+    const { orchestrator, logs } = buildOrchestrator({
+      responses: [{ narration: "Stille.", dialogue: [] }],
+    });
+
+    await orchestrator.load();
+    orchestrator.handleAction("cli_1", "Ich warte.");
+    await orchestrator.idle();
+
+    expect(logs).toEqual([
+      { type: "playerAction", clientId: "cli_1", text: "Ich warte." },
+      expect.objectContaining({
+        type: "turn",
+        clientId: "cli_1",
+        mode: "action",
+        action: "Ich warte.",
+        narration: "Stille.",
+      }),
+    ]);
+  });
+});
+
+describe("pcDomainId", () => {
+  it("keeps the Foundry actor id filename-safe and prefixed", () => {
+    expect(pcDomainId("ActorAelin00001")).toBe("pc-ActorAelin00001");
+    expect(pcDomainId("../../evil id")).toBe("pc-..-..-evil-id");
+  });
+});

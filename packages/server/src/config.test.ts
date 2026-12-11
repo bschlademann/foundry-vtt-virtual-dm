@@ -1,3 +1,5 @@
+import { resolve } from "node:path";
+
 import { describe, expect, it } from "vitest";
 
 import { loadConfig } from "./config";
@@ -51,6 +53,20 @@ describe("loadConfig", () => {
     expect(config.opencodeDirectory).toBe("C:\\campaign");
     expect(config.opencodeMode).toBe("generate");
     expect(config.llmTimeoutMs).toBe(45_000);
+  });
+
+  it("resolves a relative campaign directory against the base directory", () => {
+    const config = loadConfig(
+      { CAMPAIGN_DIR: "./campaigns/fluesterwald" },
+      { baseDir: "C:\\repo" },
+    );
+
+    expect(config.campaignDir).toBe(resolve("C:\\repo", "./campaigns/fluesterwald"));
+  });
+
+  it("keeps an absolute campaign directory", () => {
+    const absolute = "C:\\campaigns\\fluesterwald";
+    expect(loadConfig({ CAMPAIGN_DIR: absolute }).campaignDir).toBe(absolute);
   });
 
   it("rejects an invalid LLM timeout", () => {

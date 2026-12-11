@@ -1,0 +1,196 @@
+import {
+  ABILITY_KEYS,
+  ABILITY_LABELS_DE,
+  SKILL_LABELS_DE,
+  type Fact,
+  type Npc,
+  type PcSheet,
+  type Scene,
+} from "@virtual-dm/shared";
+
+/** One completed turn, kept only for the prompt window (not an archive). */
+export interface TurnHistoryEntry {
+  action: string;
+  narration: string;
+  dialogue: Array<{ name: string; text: string }>;
+  /** Human-readable check result, when the turn had one. */
+  outcome: string | null;
+}
+
+export interface TurnBriefing {
+  campaignTitle: string;
+  scene: Scene;
+  /** Present NPCs, already resolved against the imported PC. */
+  npcs: Npc[];
+  /** Facts referenced by at least one present NPC. */
+  facts: Fact[];
+  pcId: string;
+  pc: PcSheet;
+  history: TurnHistoryEntry[];
+  /** Player action, or null for the opening turn. */
+  action: string | null;
+  opening: boolean;
+}
+
+const HISTORY_WINDOW = 6;
+const HISTORY_TEXT_LIMIT = 500;
+
+/**
+ * Select only the facts a present NPC has a stance on. Campaign facts that no
+ * one in the scene knows stay out of the prompt.
+ */
+export function collectSceneFacts(npcs: Npc[], facts: Fact[]): Fact[] {
+  const referenced = new Set<string>();
+  for (const npc of npcs) {
+    for (const entry of npc.knowledge) {
+      referenced.add(entry.factId);
+    }
+  }
+  return facts.filter((fact) => referenced.has(fact.id));
+}
+
+/**
+ * Build the user-role message for one turn.
+ *
+ * The system prompt carries the rules and the JSON contract; this text carries
+ * the scene-sized slice of the campaign. Player input stays at the bottom and is
+ * never promoted into the system prompt.
+ */
+export function buildTurnBriefing(briefing: TurnBriefing): string {
+  const { campaignTitle, scene, npcs, facts, pcId, pc, history, action, opening } = briefing;
+  const lines: string[] = [];
+
+  lines.push("# Campaign", campaignTitle, "");
+
+  lines.push("# Scene");
+  lines.push(`Name: ${scene.name}`);
+  if (scene.location.length > 0) {
+    lines.push(`Location: ${scene.location}`);
+  }
+  if (scene.objective.length > 0) {
+    lines.push(`Objective: ${scene.objective}`);
+  }
+  if (scene.mood.length > 0) {
+    lines.push(`Mood: ${scene.mood}`);
+  }
+  if (scene.description.length > 0) {
+    lines.push("", scene.description);
+  }
+  lines.push("");
+
+  lines.push("# Present NPCs");
+  if (npcs.length === 0) {
+    lines.push("(none)");
+  }
+  for (const npc of npcs) {
+    lines.push(...describeNpc(npc, pc.name, pcId, facts));
+  }
+  lines.push("");
+
+  lines.push("# Player character");
+  lines.push(
+    `${pc.name} (id: ${pcId}) — ${pc.species ?? "unknown species"}, ` +
+      `${pc.classes.join(", ") || "no class"}, level ${pc.level}`,
+  );
+  lines.push(
+    `HP ${pc.hp.value}/${pc.hp.max} (temp ${pc.hp.temp}), AC ${pc.ac}, prof +${pc.profBonus}`,
+  );
+  lines.push(
+    `Abilities: ${ABILITY_KEYS.map((key) => {
+      const value = pc.abilities[key];
+      return value === undefined ? null : `${ABILITY_LABELS_DE[key]} ${value}`;
+    })
+      .filter((entry): entry is string => entry !== null)
+      .join(", ")}`,
+  );
+  if (pc.skills.length > 0) {
+    lines.push(
+      `Skills: ${pc.skills
+        .map((skill) => `${SKILL_LABELS_DE[skill.key]} ${signed(skill.total)}`)
+        .join(", ")}`,
+    );
+  }
+  lines.push("");
+
+  if (history.length > 0) {
+    lines.push("# Recent turns");
+    const recent = history.slice(-HISTORY_WINDOW);
+    recent.forEach((entry, index) => {
+      lines.push(`${index + 1}. Player: ${clip(entry.action)}`);
+      lines.push(`   DM: ${clip(entry.narration)}`);
+      for (const line of entry.dialogue) {
+        lines.push(`   ${line.name}: ${clip(line.text)}`);
+      }
+      if (entry.outcome !== null) {
+        lines.push(`   Check: ${entry.outcome}`);
+      }
+    });
+    lines.push("");
+  }
+
+  if (opening) {
+    lines.push("# Opening");
+    lines.push(
+      "Start the scene. Describe the location and let the present NPCs react to the PC's arrival.",
+    );
+    lines.push("Do not propose a check during the opening unless the fiction clearly demands it.");
+  } else {
+    lines.push("# Player action");
+    lines.push(action ?? "");
+  }
+
+  return lines.join("\n").trim();
+}
+
+function describeNpc(npc: Npc, pcName: string, pcId: string, facts: Fact[]): string[] {
+  const lines: string[] = [`## ${npc.name} (id: ${npc.id})`];
+  lines.push(`Occupation: ${npc.ogas.occupation || "(unspecified)"}`);
+  lines.push(`Goal: ${npc.ogas.goal || "(unspecified)"}`);
+  lines.push(`Attitude: ${npc.ogas.attitude || "(unspecified)"}`);
+  lines.push(`Stake: ${npc.ogas.stake || "(unspecified)"}`);
+  if (npc.description.length > 0) {
+    lines.push(`Description: ${npc.description}`);
+  }
+
+  const edge = npc.relationships.find((relationship) => relationship.toId === pcId);
+  if (edge === undefined) {
+    lines.push(`Relationship to ${pcName}: affinity 0, no established relationship`);
+  } else {
+    const label = edge.label.length > 0 ? ` — ${edge.label}` : "";
+    lines.push(
+      `Relationship to ${pcName} (${pcId}): affinity ${signed(edge.affinity)} (${edge.kind})${label}`,
+    );
+  }
+
+  if (npc.knowledge.length > 0) {
+    lines.push("Knowledge:");
+    for (const entry of npc.knowledge) {
+      const fact = facts.find((candidate) => candidate.id === entry.factId);
+      const text = fact === undefined ? "(unknown fact)" : fact.text;
+      const secret = fact?.secret === true ? " [secret]" : "";
+      const source = entry.source === undefined ? "" : ` (source: ${entry.source})`;
+      lines.push(`- ${entry.factId}${secret}: ${entry.state} — ${text}${source}`);
+    }
+  }
+
+  if (npc.secrets.length > 0) {
+    lines.push("DM-only secrets (do not reveal unless the fiction earns it):");
+    for (const secret of npc.secrets) {
+      lines.push(`- ${secret}`);
+    }
+  }
+
+  lines.push("");
+  return lines;
+}
+
+function signed(value: number): string {
+  return value >= 0 ? `+${value}` : String(value);
+}
+
+function clip(value: string): string {
+  const singleLine = value.replace(/\s+/g, " ").trim();
+  return singleLine.length > HISTORY_TEXT_LIMIT
+    ? `${singleLine.slice(0, HISTORY_TEXT_LIMIT - 1)}…`
+    : singleLine;
+}

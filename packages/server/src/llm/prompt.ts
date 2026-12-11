@@ -36,6 +36,7 @@ export function buildSystemPrompt(options: DmPromptOptions = {}): string {
     "- Keep narration to 1-3 short paragraphs.",
     "- `dialogue[].text` is the spoken words only; the app adds the NPC name.",
     "- Omit `check`/`state` (or send null) when no check or state change is warranted.",
+    "- When you propose a check, describe only the attempt and the tension; never its outcome.",
     "",
     `Skill keys for checks: ${skillWhitelist()}.`,
     `Ability keys for checks: ${abilityWhitelist()}.`,

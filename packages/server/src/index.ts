@@ -1,13 +1,21 @@
-import { loadConfig } from "./config";
+import { dirname } from "node:path";
+
+import type { ServerMessage } from "@virtual-dm/shared";
+
 import { createBridge } from "./bridge";
+import { loadConfig } from "./config";
 import { loadDotEnv } from "./env";
 import { startHub } from "./hub";
 import { createLlmAdapter } from "./llm/factory";
 import { createLogger } from "./logger";
+import { createOrchestrator } from "./orchestrator/orchestrator";
+import { createCampaignStore } from "./store/campaign-store";
 
-loadDotEnv();
+const envPath = loadDotEnv();
 
-const config = loadConfig();
+const config = loadConfig(process.env, {
+  baseDir: envPath === null ? process.cwd() : dirname(envPath),
+});
 const logger = createLogger(config.logLevel);
 const llm = createLlmAdapter(config);
 
@@ -17,24 +25,51 @@ if (config.token.length === 0) {
 }
 
 const hub = await startHub({ port: config.port, token: config.token, logger });
-const bridge = createBridge({
-  transport: {
-    sendTo: (clientId, message) => hub.sendTo(clientId, message),
-    broadcast: (message) => hub.broadcast(message),
-  },
+const store = createCampaignStore({ rootDir: config.campaignDir });
+const transport = {
+  sendTo: (clientId: string, message: ServerMessage) => hub.sendTo(clientId, message),
+  broadcast: (message: ServerMessage) => hub.broadcast(message),
+};
+const bridge = createBridge({ transport, logger });
+
+const orchestrator = createOrchestrator({
+  adapter: llm,
+  transport,
+  getPc: () => bridge.pc,
+  requestRoll: (clientId, request) => bridge.requestRoll(clientId, request),
+  readAdventure: () => store.readAdventure(),
+  appendLog: (entry) => store.appendLog(entry),
   logger,
+  language: config.language,
 });
 
 hub.onMessage((client, message) => {
-  bridge.handle(client.id, message);
+  switch (message.type) {
+    case "playerAction":
+      orchestrator.handleAction(client.id, message.text);
+      return;
+
+    case "startScene":
+      orchestrator.startScene(client.id);
+      return;
+
+    default:
+      bridge.handle(client.id, message);
+  }
 });
 hub.onDisconnect((client) => {
   bridge.onDisconnect(client.id);
 });
 
+await orchestrator.load();
+
 logger.info(
   `WebSocket hub listening on ws://127.0.0.1:${hub.port} ` +
     `(adapter ${llm.name}, provider ${config.modelProvider}, model ${config.model})`,
+);
+logger.info(
+  `Campaign directory ${store.rootDir} ` +
+    `(${orchestrator.loaded ? "adventure.md loaded" : "no usable adventure.md yet"})`,
 );
 
 let shuttingDown = false;
@@ -45,6 +80,7 @@ async function shutdown(signal: string): Promise<void> {
   }
   shuttingDown = true;
   logger.info(`Received ${signal}, shutting down`);
+  await orchestrator.idle();
   try {
     await llm.close?.();
   } catch (error) {
