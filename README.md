@@ -68,10 +68,12 @@ und unter _Einstellungen → Moduleinstellungen → Virtual DM_ die Server-URL
 1. Server starten (`pnpm dev:server`) und Foundry verbinden (`Alt+V`).
 2. Im Panel einen Charakter auswählen und **PC importieren** klicken. Der Server
    bestätigt mit Name, Stufe, TP und RK.
-3. **Check testen** schickt eine Wurf-Anfrage an den Server. Der Server klemmt den
+3. **Wurf-Test** schickt eine Wurf-Anfrage an den Server. Der Server klemmt den
    SG auf 5–30, das Modul würfelt über die dnd5e-API, postet die Würfelkarte in
-   den Foundry-Chat und meldet nur das Ergebnis zurück. Der Server leitet daraus
-   Erfolg/Misserfolg ab und postet die Auswertung als „Spielleiter“.
+   den Foundry-Chat und meldet Würfel, Modifikator und Total zurück. Der Server
+   leitet daraus Erfolg/Misserfolg ab und postet die Auswertung als „Spielleiter“.
+   Dieser Button ist nur ein Entwicklungs-Spike und würfelt direkt; Checks aus
+   dem Spiel laufen über das Angebot aus M5.6.
 
 Das Modul liest in M2 ausschließlich (kein Schreiben auf HP, Zustände oder
 Inventar) und darf nur würfeln.
@@ -129,9 +131,10 @@ des Endpoints.
 Der Server baut aus Szene, anwesenden NPCs, OGAS, Beziehungen und Wissen ein
 Kontextfenster, fragt das Modell nach einem Turn und validiert die Antwort.
 Erzählung und NPC-Dialog erscheinen im Panel und als Chat-Nachrichten in
-Foundry. Vorgeschlagene Checks würfelt Foundry; Erfolg/Misserfolg leitet der
-Server aus dem gemeldeten Ergebnis ab. Das Modell schreibt nur Prosa und
-schlägt Checks vor – es würfelt nie selbst.
+Foundry. Vorgeschlagene Checks werden als Angebot gepostet; gewürfelt wird erst
+nach der Wahl von Normal/Vorteil/Nachteil. Erfolg/Misserfolg leitet der Server
+aus dem gemeldeten Ergebnis ab. Das Modell schreibt nur Prosa und schlägt Checks
+vor – es würfelt nie selbst.
 
 M5 ist bewusst einpassig: Nach einem Wurf folgt die deterministische
 Auswertung, noch keine zweite Erzählung (M6). Vorschläge des Modells zu
@@ -163,12 +166,30 @@ Das Eingabefeld kennt drei Absichten:
   NPCs antworten. Ein führendes `\@` erzwingt eine Aktion mit wörtlichem
   At-Zeichen.
 
+### M5.6 ausprobieren (Check-Angebot, Farben, TTS)
+
+- **Check-Angebot:** Schlägt das Modell einen Check vor, erscheint über dem Log
+  eine Karte mit Label, SG und Grund sowie den Buttons **Normal**, **Vorteil**,
+  **Nachteil** und **Abbrechen**. Erst der Klick auf einen Würfelmodus startet
+  den Wurf; Abbrechen beendet den Check ohne Wurf. Eine neue Eingabe oder ein
+  abgelaufenes Angebot verwirft es.
+- **Wurfergebnis:** Nach dem Wurf postet der Spielleiter sofort Augen,
+  Modifikator, Total und SG, z. B. „Einschüchtern — Wurf 17 + 4 = 21 gegen
+  SG 15: Erfolg.“ Bei Vorteil/Nachteil stehen beide d20-Augen in der Zeile.
+- **Sprecherfarben:** PC, Spielleiter und NPCs haben unterschiedliche, feste
+  bzw. deterministisch vergebene Farben. Der Log-Hintergrund ist bewusst dunkel,
+  damit alle Farben lesbar bleiben.
+- **TTS:** In den Moduleinstellungen gibt es **Virtual DM: Vorlesen (TTS)**
+  (default aus). Aktiviert liest der Chromium-Renderer Narration, NPC-Dialog und
+  OOC-Antworten über die Systemstimmen (`de-DE`) vor – ohne Modell und ohne
+  externen Dienst.
+
 Nach Änderungen am Modul `pnpm build:module` ausführen und Foundry neu laden
 (F5), sonst läuft der alte Stand aus dem Speicher.
 
 ## Status
 
-Aktuell: **M0–M5.5** abgeschlossen. M1/M2 sind in der Foundry-Desktop-App
+Aktuell: **M0–M5.6** abgeschlossen. M1/M2 sind in der Foundry-Desktop-App
 abgenommen (PC-Import über `actor.toObject()`, normalisierte Charakter-Sicht,
 server-getriggerter Skill-Check mit genau einer dnd5e-Würfelkarte, DM-Auswertung
 im Chat). **M3** ist verifiziert: Ein echter Big-Pickle-Call über den
@@ -185,5 +206,8 @@ Szenenstart, Spieleraktion und Foundry-gewürfelten Check über den echten
 WebSocket-Hub aus. **M5.5** ist umgesetzt und getestet: ein gemeinsamer Parser
 für Aktion/Rede/OOC, atomare Auflösung mehrerer Ziele, ein gefiltertes
 `@`-Dropdown mit Verkettung und Szenenkopf, PC-Redechatzeile sowie ein eigener
-OOC-Pfad ohne Geheimnisse und ohne Turn-Historie. Nächster Schritt: **M6**
+OOC-Pfad ohne Geheimnisse und ohne Turn-Historie. **M5.6** ist umgesetzt und
+getestet: Checks sind serverseitige Angebote mit Würfelwahl und Ablaufzeit,
+Wurfergebnisse nennen alle d20-Augen und das Total, Sprecherfarben sind
+kontrastreich, und TTS nutzt optionale Systemstimmen. Nächster Schritt: **M6**
 (Context-Builder, Two-Pass, echter LLM-Turn im Foundry-Ablauf).

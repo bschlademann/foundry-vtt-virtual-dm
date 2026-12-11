@@ -376,10 +376,17 @@ Der Mini-Parser nutzt `gray-matter` für Frontmatter und einen einfachen Scanner
    - letzte 6–10 Turns
 4. **LLM-Call #1** → strukturierte Antwort.
 5. Wenn `check` gesetzt ist:
-   - Server sendet `rollCheck` ans Modul.
+   - Server postet Narration/Dialog und danach ein `checkOffer` (Label, SG, Grund,
+     Ablaufzeit) an das Panel.
+   - Das Panel zeigt **Normal / Vorteil / Nachteil / Abbrechen**; gewürfelt wird
+     erst nach der Wahl.
+   - Modul sendet `checkDecision`; bei `cancel` endet der Check ohne Wurf.
+   - Server sendet `rollCheck` inklusive Modus ans Modul.
    - Modul würfelt über die Foundry-/dnd5e-API.
    - Modul postet eine Würfelkarte in den Foundry-Chat.
-   - Modul sendet das Ergebnis zurück.
+   - Modul sendet alle d20-Augen, Modifikator, Total und Modus zurück.
+   - Server postet sofort die Wurfdetails (Augen, Modifikator, Total, SG) und das
+     Verdikt als DM-Chatzeile und Panel-Eintrag.
 6. **LLM-Call #2** mit dem Wurfergebnis → finale Narration/Dialog + State-Updates.
 7. Server validiert, wendet State an und persistiert.
 8. Modul zeigt die Antwort im Panel und postet sie als Foundry-Chatnachricht mit korrektem Sprecher.
@@ -441,6 +448,27 @@ formuliert die Antwort vorsichtig, was der SC wissen könnte.
 - Der Server prüft die Skill-Whitelist und klemmt DC auf 5–30.
 - Geheimnisse werden nur preisgegeben, wenn die Szene es erlaubt.
 
+### 6.2 Check-Angebot und Wurfdetails
+
+Ein vorgeschlagener Check wird **nie automatisch** gewürfelt. Der Server hält das
+Angebot als eigenen Zustand:
+
+- `checkOffer` enthält `requestId`, Art, Skill/Ability, SG, Label, Grund und
+  `expiresAt`. Das Modell würfelt nicht; es schlägt nur vor.
+- Das Panel zeigt das Angebot als Karte mit **Normal**, **Vorteil**,
+  **Nachteil** und **Abbrechen**. Die Buttons sind die einzige Stelle, an der
+  ein Wurf startet.
+- `checkDecision` trägt `requestId` und `choice`. `cancel` lehnt ab, ohne zu
+  würfeln; jede andere Wahl wird zum `mode` des `rollCheck`.
+- Eine neue Spielereingabe, ein Szenenstart oder ein neues Angebot verwirft ein
+  offenes Angebot. Abgelaufene Angebote werden auch serverseitig abgelehnt,
+  selbst wenn das Panel sie noch zeigt.
+- Nach dem Wurf meldet das Modul `mode`, alle d20-Augen (`dice`), das gewertete
+  Auge (`die`), Modifikator, Total und Formel. Der Server berechnet Erfolg nur
+  aus `total >= dc` und postet **sofort** eine lesbare Zeile wie
+  „Einschüchtern — Wurf 17 + 4 = 21 gegen SG 15: Erfolg." Bei Vorteil/Nachteil
+  stehen beide d20-Augen in der Zeile.
+
 ---
 
 ## 7. Foundry-Modul
@@ -452,10 +480,15 @@ formuliert die Antwort vorsichtig, was der SC wissen könnte.
 - **ApplicationV2-Panel:**
   - Verbindungsstatus
   - Szenenkopf mit anwesenden NPCs
-  - Nachrichtenverlauf
+  - Nachrichtenverlauf mit **Sprecherfarben**: PC und DM haben feste Farben,
+    NPCs eine deterministische Palette; alle Farben sind auf dem festen dunklen
+    Log-Hintergrund ausreichend kontrastreich. Gefärbt wird die Sprecherzeile,
+    nicht der Fließtext.
+  - Check-Karte mit Normal/Vorteil/Nachteil/Abbrechen; der Verlauf zeigt das
+    vollständige Wurfergebnis.
   - Eingabefeld mit `@`-Dropdown (NPCs + Spielleiter OOC), lokaler Prüfung und
     Erhalt der Eingabe bei Fehlern
-  - Buttons: „PC importieren", „Szene öffnen", „Check testen"
+  - Buttons: „PC importieren", „Szene öffnen", „Wurf-Test"
 - **PC-Import:**
   - GM wählt einen Actor.
   - Modul sendet `actor.toObject()` und eine normalisierte Sicht an den Server.
@@ -475,6 +508,12 @@ formuliert die Antwort vorsichtig, was der SC wissen könnte.
   - Server-URL
   - Token
   - Auto-Connect
+  - Vorlesen (TTS), default aus
+- **TTS:**
+  - Browser-/Systemstimmen über die Web Speech API (`speechSynthesis`, bevorzugt
+    `de-DE`), kein Modell und kein externer Dienst.
+  - Liest Narration, NPC-Dialog und OOC-Antworten vor; ein Sprecher-Hash variiert
+    die Tonhöhe leicht. Fehlende Stimmen oder Browser-APIs brechen den Turn nicht.
 - **Transport:**
   - WebSocket-API (Electron/Chromium-Renderer)
   - Reconnect mit Backoff
@@ -667,7 +706,7 @@ BASE_URL=http://127.0.0.1:11434/v1
 1. PC aus Foundry importieren; Name, Level, HP, AC und wichtige Skills sind korrekt.
 2. Szene starten; DM beschreibt die Taverne auf Deutsch, englische Regelbegriffe sind erlaubt.
 3. Mit allen drei NPCs sprechen; jeder bleibt in seiner OGAS-Persona und bezieht sich auf seine Beziehung zum SC.
-4. Ein sozialer Check wird ausgelöst und **in Foundry** gewürfelt; die Narration passt zum Ergebnis.
+4. Ein sozialer Check wird als Angebot mit Würfelwahl gezeigt und nach der Wahl **in Foundry** gewürfelt; Augen, Modifikator, Total und Verdikt stehen sofort im Chat.
 5. Affinität ändert sich nachvollziehbar und **überlebt einen Server-Neustart**.
 6. Ein Geheimnis wird nur unter definierten Bedingungen preisgegeben, sonst zurückgehalten.
 7. Der DM würfelt nie selbst und erfindet keine Ergebnisse.
@@ -686,6 +725,7 @@ BASE_URL=http://127.0.0.1:11434/v1
 | M4 | Schemas, Store, Markdown-Parser | Taverne parst fehlerfrei |
 | M5 | Orchestrator + MockAdapter | gescripteter Turn läuft end-to-end |
 | M5.5 | Adressierung: `@`-Dropdown, Rede, OOC | `@Name`, mehrere Ziele und `@DM` funktionieren im Panel |
+| M5.6 | Check-Angebot, Wurfdetails, Sprecherfarben, TTS | Checks starten erst per Button, Ergebnis ist im Chat ablesbar |
 | M6 | Context-Builder + Two-Pass + echter LLM-Turn | valide Antwort, Würfe korrekt eingebunden |
 | M7 | NPC-State, Beziehungen, Wissen, Persistenz | Broks Haltung ändert sich und bleibt |
 | M8 | Taverne-Abnahme + Doku | alle 8 Kriterien erfüllt |
@@ -707,8 +747,12 @@ WebSocket-Hub durch. M5.5 ist getestet: Der gemeinsame Composer-Parser trennt
 Aktion, Rede und OOC, löst mehrere Ziele atomar auf, das Panel zeigt ein
 gefiltertes NPC-Dropdown mit Verkettung und Szenenkopf, Rede wird einmal als
 PC-Chatzeile gepostet, und OOC antwortet plain-text nur im Panel ohne
-Geheimnisse. Nächster Schritt: M6 (Context-Builder, Two-Pass, echter
-LLM-Turn im Foundry-Ablauf).
+Geheimnisse. M5.6 ist umgesetzt: Checks werden nur noch als Angebot mit
+Würfelwahl-Buttons gepostet und erst nach `checkDecision` gewürfelt; das
+Ergebnis nennt Augen, Modifikator, Total und SG (bei Vorteil/Nachteil beide
+d20-Augen), Sprecher haben kontrastreiche Farben im Panel, und optional liest
+die Web Speech API Narration und Dialog vor. Nächster Schritt: M6
+(Context-Builder, Two-Pass, echter LLM-Turn im Foundry-Ablauf).
 
 ---
 
