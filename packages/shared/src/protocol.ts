@@ -8,7 +8,7 @@ import { z } from "zod";
  * module never trusts the server, so both directions are validated.
  */
 
-export const PROTOCOL_VERSION = 2 as const;
+export const PROTOCOL_VERSION = 3 as const;
 
 const versionString = z.string().min(1).max(64);
 const idString = z.string().min(1).max(128);
@@ -78,6 +78,14 @@ export const ABILITY_LABELS_DE: Record<AbilityKey, string> = {
 
 export const CheckKindSchema = z.enum(["skill", "ability"]);
 export type CheckKind = z.infer<typeof CheckKindSchema>;
+
+/** How a d20 check is rolled. The player chooses this from the offer. */
+export const RollModeSchema = z.enum(["normal", "advantage", "disadvantage"]);
+export type RollMode = z.infer<typeof RollModeSchema>;
+
+/** Player decision on an offered check. `cancel` declines it without rolling. */
+export const RollChoiceSchema = z.enum(["normal", "advantage", "disadvantage", "cancel"]);
+export type RollChoice = z.infer<typeof RollChoiceSchema>;
 
 /* ------------------------------------------------------------------ */
 /* Player character sheet (normalised view, never the raw actor)       */
@@ -210,12 +218,25 @@ export const RequestCheckMessageSchema = z
     },
   );
 
+/**
+ * The player picked a roll mode (or cancelled) from the check offer the server
+ * posted. The server owns the pending offer and rolls only after this message.
+ */
+export const CheckDecisionMessageSchema = z.object({
+  type: z.literal("checkDecision"),
+  requestId: idString,
+  choice: RollChoiceSchema,
+});
+
 /** The module reports what Foundry actually rolled. It never reports success. */
 export const CheckResultMessageSchema = z.object({
   type: z.literal("checkResult"),
   requestId: idString,
+  mode: RollModeSchema,
   total: z.number().int(),
   die: z.number().int().nullable(),
+  /** All d20 faces; two entries for advantage/disadvantage. */
+  dice: z.array(z.number().int()).max(5),
   modifier: z.number().int().nullable(),
   formula: z.string().max(200),
   messageId: z.string().max(64).nullable(),
@@ -235,6 +256,7 @@ export const ClientMessageSchema = z.discriminatedUnion("type", [
   PlayerActionMessageSchema,
   StartSceneMessageSchema,
   RequestCheckMessageSchema,
+  CheckDecisionMessageSchema,
   CheckResultMessageSchema,
   CheckErrorMessageSchema,
 ]);
@@ -244,6 +266,7 @@ export type ActorImportMessage = z.infer<typeof ActorImportMessageSchema>;
 export type PlayerActionMessage = z.infer<typeof PlayerActionMessageSchema>;
 export type StartSceneMessage = z.infer<typeof StartSceneMessageSchema>;
 export type RequestCheckMessage = z.infer<typeof RequestCheckMessageSchema>;
+export type CheckDecisionMessage = z.infer<typeof CheckDecisionMessageSchema>;
 export type CheckResultMessage = z.infer<typeof CheckResultMessageSchema>;
 export type CheckErrorMessage = z.infer<typeof CheckErrorMessageSchema>;
 
@@ -278,6 +301,24 @@ export const RollCheckMessageSchema = z.object({
   ability: AbilityKeySchema.nullable(),
   dc: z.number().int(),
   reason: z.string().max(200),
+  mode: RollModeSchema,
+});
+
+/**
+ * A check the model proposed. The panel offers buttons for normal, advantage,
+ * disadvantage and cancel; the actual roll starts only after `checkDecision`.
+ */
+export const CheckOfferMessageSchema = z.object({
+  type: z.literal("checkOffer"),
+  requestId: idString,
+  kind: CheckKindSchema,
+  skill: SkillKeySchema.nullable(),
+  ability: AbilityKeySchema.nullable(),
+  dc: z.number().int(),
+  label: labelString,
+  reason: z.string().max(200),
+  /** ISO timestamp; after this the offer is rejected even if still shown. */
+  expiresAt: z.iso.datetime(),
 });
 
 export const ChatSpeakerSchema = z.object({
@@ -336,6 +377,7 @@ export const ServerMessageSchema = z.discriminatedUnion("type", [
   NoticeMessageSchema,
   SceneStateMessageSchema,
   DmAnswerMessageSchema,
+  CheckOfferMessageSchema,
 ]);
 
 export type WelcomeMessage = z.infer<typeof WelcomeMessageSchema>;
@@ -349,4 +391,5 @@ export type NoticeMessage = z.infer<typeof NoticeMessageSchema>;
 export type SceneNpc = z.infer<typeof SceneNpcSchema>;
 export type SceneStateMessage = z.infer<typeof SceneStateMessageSchema>;
 export type DmAnswerMessage = z.infer<typeof DmAnswerMessageSchema>;
+export type CheckOfferMessage = z.infer<typeof CheckOfferMessageSchema>;
 export type ServerMessage = z.infer<typeof ServerMessageSchema>;

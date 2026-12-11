@@ -131,17 +131,34 @@ describe("ClientMessageSchema", () => {
     );
   });
 
-  it("accepts a check result", () => {
+  it("accepts a check result with roll mode and dice", () => {
     const message = {
       type: "checkResult",
       requestId: "req-1",
+      mode: "advantage",
       total: 17,
       die: 13,
+      dice: [13, 7],
       modifier: 4,
-      formula: "1d20 + 4",
+      formula: "2d20kh1 + 4",
       messageId: "msg-1",
     };
     expect(ClientMessageSchema.parse(message)).toEqual(message);
+  });
+
+  it("accepts a roll choice for an offered check", () => {
+    const message = { type: "checkDecision", requestId: "offer-1", choice: "disadvantage" };
+    expect(ClientMessageSchema.parse(message)).toEqual(message);
+  });
+
+  it("rejects an unknown roll choice", () => {
+    expect(
+      ClientMessageSchema.safeParse({
+        type: "checkDecision",
+        requestId: "offer-1",
+        choice: "lucky",
+      }).success,
+    ).toBe(false);
   });
 
   it("accepts a check error", () => {
@@ -204,8 +221,24 @@ describe("ServerMessageSchema", () => {
       ability: null,
       dc: 14,
       reason: "Brok einschüchtern",
+      mode: "normal",
     };
     expect(ServerMessageSchema.parse(roll)).toEqual(roll);
+  });
+
+  it("accepts a check offer with an expiry", () => {
+    const offer = {
+      type: "checkOffer",
+      requestId: "offer-1",
+      kind: "skill",
+      skill: "itm",
+      ability: null,
+      dc: 14,
+      label: "Einschüchtern",
+      reason: "Brok einschüchtern",
+      expiresAt: "2026-12-11T12:00:00.000Z",
+    };
+    expect(ServerMessageSchema.parse(offer)).toEqual(offer);
   });
 
   it("accepts chat deliveries", () => {
