@@ -173,7 +173,24 @@ export const ActorImportMessageSchema = z.object({
 });
 
 /**
- * Development trigger until the orchestrator exists: the panel asks the server
+ * A free-form player action from the panel. The server treats the text as
+ * untrusted user content and never puts it into the system prompt.
+ */
+export const PlayerActionMessageSchema = z.object({
+  type: z.literal("playerAction"),
+  text: z.string().trim().min(1).max(2000),
+});
+
+/**
+ * Panel command: open the current scene. The server asks the model for an
+ * opening narration and posts it like any other turn.
+ */
+export const StartSceneMessageSchema = z.object({
+  type: z.literal("startScene"),
+});
+
+/**
+ * Development trigger kept for the M2 check spike: the panel asks the server
  * to run a check. The server clamps the DC and answers with `rollCheck`.
  */
 export const RequestCheckMessageSchema = z
@@ -215,6 +232,8 @@ export const ClientMessageSchema = z.discriminatedUnion("type", [
   HelloMessageSchema,
   PingMessageSchema,
   ActorImportMessageSchema,
+  PlayerActionMessageSchema,
+  StartSceneMessageSchema,
   RequestCheckMessageSchema,
   CheckResultMessageSchema,
   CheckErrorMessageSchema,
@@ -222,6 +241,8 @@ export const ClientMessageSchema = z.discriminatedUnion("type", [
 
 export type ClientMessage = z.infer<typeof ClientMessageSchema>;
 export type ActorImportMessage = z.infer<typeof ActorImportMessageSchema>;
+export type PlayerActionMessage = z.infer<typeof PlayerActionMessageSchema>;
+export type StartSceneMessage = z.infer<typeof StartSceneMessageSchema>;
 export type RequestCheckMessage = z.infer<typeof RequestCheckMessageSchema>;
 export type CheckResultMessage = z.infer<typeof CheckResultMessageSchema>;
 export type CheckErrorMessage = z.infer<typeof CheckErrorMessageSchema>;

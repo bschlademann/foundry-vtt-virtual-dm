@@ -84,6 +84,31 @@ describe("ClientMessageSchema", () => {
     expect(ClientMessageSchema.safeParse(message).success).toBe(false);
   });
 
+  it("accepts a trimmed player action", () => {
+    const message = { type: "playerAction", text: "  Ich setze mich zu Brok.  " };
+    expect(ClientMessageSchema.parse(message)).toEqual({
+      type: "playerAction",
+      text: "Ich setze mich zu Brok.",
+    });
+  });
+
+  it("rejects an empty player action", () => {
+    expect(ClientMessageSchema.safeParse({ type: "playerAction", text: "   " }).success).toBe(
+      false,
+    );
+  });
+
+  it("rejects an oversized player action", () => {
+    expect(
+      ClientMessageSchema.safeParse({ type: "playerAction", text: "x".repeat(2001) }).success,
+    ).toBe(false);
+  });
+
+  it("accepts a scene start command", () => {
+    const message = { type: "startScene" };
+    expect(ClientMessageSchema.parse(message)).toEqual(message);
+  });
+
   it("accepts a skill check request", () => {
     const message = { type: "requestCheck", kind: "skill", skill: "itm", dc: 14 };
     expect(ClientMessageSchema.parse(message)).toEqual(message);
