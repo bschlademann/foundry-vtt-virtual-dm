@@ -1,6 +1,12 @@
 import { describe, expect, it } from "vitest";
 
-import { TurnSchema, skillWhitelist, turnJsonSchema } from "./turn";
+import {
+  TurnAftermathSchema,
+  TurnSchema,
+  skillWhitelist,
+  turnAftermathJsonSchema,
+  turnJsonSchema,
+} from "./turn";
 
 const fullTurn = {
   narration: "Brok mustert dich von oben bis unten.",
@@ -100,5 +106,36 @@ describe("turnJsonSchema", () => {
 
     expect(whitelist).toContain("itm (Einschüchtern)");
     expect(whitelist).toContain("prc (Wahrnehmung)");
+  });
+});
+
+describe("TurnAftermathSchema", () => {
+  it("accepts narration and dialogue without a second check", () => {
+    const aftermath = TurnAftermathSchema.parse({
+      narration: "Brok nickt langsam.",
+      dialogue: [{ npcId: "brok", text: "Also gut." }],
+    });
+
+    expect(aftermath.dialogue).toHaveLength(1);
+  });
+
+  it("defaults missing dialogue", () => {
+    expect(TurnAftermathSchema.parse({ narration: "Stille." }).dialogue).toEqual([]);
+  });
+
+  it("rejects a follow-up that tries to propose another check", () => {
+    const result = TurnAftermathSchema.safeParse({
+      narration: "Test",
+      check: { type: "skill", skill: "itm", dc: 12 },
+    });
+
+    expect(result.success).toBe(true);
+    expect(result.data).not.toHaveProperty("check");
+  });
+
+  it("exposes only narration and dialogue to the prompt", () => {
+    const properties = turnAftermathJsonSchema().properties as Record<string, unknown>;
+
+    expect(Object.keys(properties)).toEqual(["narration", "dialogue"]);
   });
 });

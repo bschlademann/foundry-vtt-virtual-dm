@@ -91,11 +91,29 @@ export const TurnSchema = z.object({
 export type Turn = z.infer<typeof TurnSchema>;
 
 /**
+ * The model's second pass after a check has been rolled.
+ *
+ * Deliberately narrower than `Turn`: the dice are final, so the aftermath may
+ * only narrate consequences and speak through present NPCs. It cannot propose
+ * another check, change state or end the scene.
+ */
+export const TurnAftermathSchema = z.object({
+  narration: z.string().min(1).max(4000),
+  dialogue: z.array(TurnDialogueSchema).max(10).default([]),
+});
+
+export type TurnAftermath = z.infer<typeof TurnAftermathSchema>;
+
+/**
  * JSON schema for the model prompt. `z.toJSONSchema` keeps the schema in sync
  * with the validator, so prompt and parser cannot drift apart.
  */
 export function turnJsonSchema(): Record<string, unknown> {
   return z.toJSONSchema(TurnSchema, { io: "input" }) as Record<string, unknown>;
+}
+
+export function turnAftermathJsonSchema(): Record<string, unknown> {
+  return z.toJSONSchema(TurnAftermathSchema, { io: "input" }) as Record<string, unknown>;
 }
 
 /**
