@@ -1,7 +1,7 @@
 import type { PcSheet, ServerMessage } from "@virtual-dm/shared";
 import { describe, expect, it } from "vitest";
 
-import { createBridge, type BridgeTransport, type ImportedPc } from "./bridge";
+import { createBridge, RollError, type BridgeTransport, type ImportedPc } from "./bridge";
 import { silentLogger } from "./logger";
 
 const sheet: PcSheet = {
@@ -263,5 +263,113 @@ describe("createBridge", () => {
 
     expect(bridge.pendingChecks).toBe(0);
     expect((lastMessage(transport) as { text: string }).text).toContain("nicht mehr verbunden");
+  });
+});
+
+describe("createBridge requestRoll", () => {
+  it("resolves with the server verdict and does not broadcast a duplicate line", async () => {
+    const { bridge, transport } = createTestBridge();
+    imports(bridge);
+    transport.sent.length = 0;
+
+    const pending = bridge.requestRoll("cli_1", {
+      kind: "skill",
+      skill: "itm",
+      dc: 99,
+      reason: "Brok einschüchtern",
+    });
+    const request = lastMessage(transport) as { requestId: string };
+
+    expect(lastMessage(transport)).toMatchObject({
+      type: "rollCheck",
+      actorId: "actor-1",
+      dc: 30,
+      reason: "Brok einschüchtern",
+    });
+
+    bridge.handle("cli_1", {
+      type: "checkResult",
+      requestId: request.requestId,
+      total: 31,
+      die: 20,
+      modifier: 11,
+      formula: "1d20 + 11",
+      messageId: "msg-1",
+    });
+
+    await expect(pending).resolves.toEqual({
+      requestId: request.requestId,
+      dc: 30,
+      label: "Einschüchtern",
+      total: 31,
+      die: 20,
+      modifier: 11,
+      formula: "1d20 + 11",
+      messageId: "msg-1",
+      success: true,
+    });
+    expect(transport.sent.some((entry) => entry.message.type === "postChat")).toBe(false);
+    expect(bridge.pendingChecks).toBe(0);
+  });
+
+  it("rejects when Foundry reports an error", async () => {
+    const { bridge, transport } = createTestBridge();
+    imports(bridge);
+    transport.sent.length = 0;
+
+    const pending = bridge.requestRoll("cli_1", { kind: "skill", skill: "per", dc: 12 });
+    const request = lastMessage(transport) as { requestId: string };
+
+    bridge.handle("cli_1", {
+      type: "checkError",
+      requestId: request.requestId,
+      message: "kein Würfel",
+    });
+
+    await expect(pending).rejects.toMatchObject({ kind: "foundry", message: "kein Würfel" });
+    expect(transport.sent.some((entry) => entry.message.type === "notice")).toBe(false);
+  });
+
+  it("rejects on timeout", async () => {
+    const { bridge, transport } = createTestBridge({ checkTimeoutMs: 20 });
+    imports(bridge);
+    transport.sent.length = 0;
+
+    const pending = bridge.requestRoll("cli_1", { kind: "skill", skill: "per", dc: 12 });
+    lastMessage(transport);
+
+    await expect(pending).rejects.toMatchObject({ kind: "timeout" });
+    expect(bridge.pendingChecks).toBe(0);
+  });
+
+  it("rejects when the client disconnects", async () => {
+    const { bridge, transport } = createTestBridge();
+    imports(bridge);
+    transport.sent.length = 0;
+
+    const pending = bridge.requestRoll("cli_1", { kind: "skill", skill: "per", dc: 12 });
+    lastMessage(transport);
+
+    bridge.onDisconnect("cli_1");
+
+    await expect(pending).rejects.toBeInstanceOf(RollError);
+    expect(bridge.pendingChecks).toBe(0);
+  });
+
+  it("rejects when the roll cannot be delivered", async () => {
+    const { bridge } = createTestBridge({ deliverable: false });
+    imports(bridge);
+
+    await expect(
+      bridge.requestRoll("cli_1", { kind: "skill", skill: "per", dc: 12 }),
+    ).rejects.toMatchObject({ kind: "delivery" });
+  });
+
+  it("rejects before a PC was imported", async () => {
+    const { bridge } = createTestBridge();
+
+    await expect(
+      bridge.requestRoll("cli_1", { kind: "skill", skill: "per", dc: 12 }),
+    ).rejects.toMatchObject({ kind: "foundry" });
   });
 });
