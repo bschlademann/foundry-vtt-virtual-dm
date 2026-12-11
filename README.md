@@ -136,10 +136,13 @@ nach der Wahl von Normal/Vorteil/Nachteil. Erfolg/Misserfolg leitet der Server
 aus dem gemeldeten Ergebnis ab. Das Modell schreibt nur Prosa und schlägt Checks
 vor – es würfelt nie selbst.
 
-M5 ist bewusst einpassig: Nach einem Wurf folgt die deterministische
-Auswertung, noch keine zweite Erzählung (M6). Vorschläge des Modells zu
-Beziehungen, Wissen oder Szenenwechsel werden protokolliert, aber erst in M7
-angewendet.
+Nach einem Check folgt eine **zweite Erzählung**: Sobald Foundry das Ergebnis
+gemeldet hat, postet der Server zuerst die deterministische Auswertung und fragt
+das Modell dann gezielt nach der unmittelbaren Konsequenz. Diese Folge-Erzählung
+darf keinen neuen Check vorschlagen und keine Werte ändern; sie erscheint wie
+jede andere DM-/NPC-Zeile im Panel und im Foundry-Chat. Vorschläge des Modells zu
+Beziehungen, Wissen oder Szenenwechsel werden weiterhin protokolliert, aber erst
+in M7 angewendet.
 
 ### M5.5 ausprobieren (Adressierung und OOC)
 
@@ -166,7 +169,7 @@ Das Eingabefeld kennt drei Absichten:
   NPCs antworten. Ein führendes `\@` erzwingt eine Aktion mit wörtlichem
   At-Zeichen.
 
-### M5.6 ausprobieren (Check-Angebot, Farben, TTS)
+### M5.6/M6 ausprobieren (Check-Angebot, Folge-Erzählung, Farben, TTS)
 
 - **Check-Angebot:** Schlägt das Modell einen Check vor, erscheint über dem Log
   eine Karte mit Label, SG und Grund sowie den Buttons **Normal**, **Vorteil**,
@@ -176,6 +179,12 @@ Das Eingabefeld kennt drei Absichten:
 - **Wurfergebnis:** Nach dem Wurf postet der Spielleiter sofort Augen,
   Modifikator, Total und SG, z. B. „Einschüchtern — Wurf 17 + 4 = 21 gegen
   SG 15: Erfolg.“ Bei Vorteil/Nachteil stehen beide d20-Augen in der Zeile.
+- **Folge-Erzählung (M6):** Direkt nach dem Wurfergebnis fragt der Server das
+  Modell automatisch nach der Konsequenz. Erfolg und Misserfolg werden
+  unterschiedlich erzählt, die NPCs reagieren, und die Folge steht in der
+  Historie des nächsten Turns. Schlägt dieser zweite Call fehl, bleibt das
+  Wurfergebnis stehen; es wird keine Konsequenz erfunden. Nach **Abbrechen**
+  gibt es weder Wurf noch Folge-Erzählung.
 - **Sprecherfarben:** PC, Spielleiter und NPCs haben unterschiedliche, feste
   bzw. deterministisch vergebene Farben. Der Log-Hintergrund ist bewusst dunkel,
   damit alle Farben lesbar bleiben.
@@ -189,7 +198,7 @@ Nach Änderungen am Modul `pnpm build:module` ausführen und Foundry neu laden
 
 ## Status
 
-Aktuell: **M0–M5.6** abgeschlossen. M1/M2 sind in der Foundry-Desktop-App
+Aktuell: **M0–M6** abgeschlossen. M1/M2 sind in der Foundry-Desktop-App
 abgenommen (PC-Import über `actor.toObject()`, normalisierte Charakter-Sicht,
 server-getriggerter Skill-Check mit genau einer dnd5e-Würfelkarte, DM-Auswertung
 im Chat). **M3** ist verifiziert: Ein echter Big-Pickle-Call über den
@@ -209,5 +218,10 @@ für Aktion/Rede/OOC, atomare Auflösung mehrerer Ziele, ein gefiltertes
 OOC-Pfad ohne Geheimnisse und ohne Turn-Historie. **M5.6** ist umgesetzt und
 getestet: Checks sind serverseitige Angebote mit Würfelwahl und Ablaufzeit,
 Wurfergebnisse nennen alle d20-Augen und das Total, Sprecherfarben sind
-kontrastreich, und TTS nutzt optionale Systemstimmen. Nächster Schritt: **M6**
-(Context-Builder, Two-Pass, echter LLM-Turn im Foundry-Ablauf).
+kontrastreich, und TTS nutzt optionale Systemstimmen. **M6** ist umgesetzt und
+getestet: Nach einem Wurf folgt ein zweiter, engerer Modell-Call, der nur die
+unmittelbare Konsequenz erzählt (`TurnAftermathSchema`). Der Call sieht die
+finalen Würfel, darf aber keinen neuen Check vorschlagen und keine Werte ändern;
+sein Ergebnis wird als eigener `aftermath`-Eintrag in die Turn-Historie
+übernommen. Scheitert er, bleibt das deterministische Wurfergebnis stehen.
+Nächster Schritt: **M7** (NPC-State, Beziehungen, Wissen, Persistenz).

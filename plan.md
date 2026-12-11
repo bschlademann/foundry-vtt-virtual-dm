@@ -387,8 +387,9 @@ Der Mini-Parser nutzt `gray-matter` für Frontmatter und einen einfachen Scanner
    - Modul sendet alle d20-Augen, Modifikator, Total und Modus zurück.
    - Server postet sofort die Wurfdetails (Augen, Modifikator, Total, SG) und das
      Verdikt als DM-Chatzeile und Panel-Eintrag.
-6. **LLM-Call #2** mit dem Wurfergebnis → finale Narration/Dialog + State-Updates.
-7. Server validiert, wendet State an und persistiert.
+6. **LLM-Call #2** mit dem Wurfergebnis → nur Narration/Dialog der unmittelbaren
+   Konsequenz (kein neuer Check, keine State-Änderung).
+7. Server validiert und persistiert das Ergebnis; State-Änderungen folgen in M7.
 8. Modul zeigt die Antwort im Panel und postet sie als Foundry-Chatnachricht mit korrektem Sprecher.
 
 Ohne Check: nur ein LLM-Call.
@@ -468,6 +469,29 @@ Angebot als eigenen Zustand:
   aus `total >= dc` und postet **sofort** eine lesbare Zeile wie
   „Einschüchtern — Wurf 17 + 4 = 21 gegen SG 15: Erfolg." Bei Vorteil/Nachteil
   stehen beide d20-Augen in der Zeile.
+
+### 6.3 Folge-Erzählung nach dem Wurf (M6)
+
+Der Wurf beendet den Turn nicht. Direkt nach der deterministischen Auswertung
+startet ein zweiter, engerer Modell-Call:
+
+- Das Briefing enthält Szene, anwesende NPCs, den Setup-Turn sowie das **finale**
+  Ergebnis (Label, Grund, SG, Modus, alle d20-Augen, Modifikator, Total,
+  Erfolg/Misserfolg). Es ist dieselbe szenengroße Auswahl wie im ersten Call.
+- Das Antwort-Schema ist nur `narration` + `dialogue`. Es gibt bewusst **kein**
+  `check`, `state` oder `scene`: Der DM darf keinen zweiten Check vorschlagen und
+  keine Werte ändern.
+- Der Prompt verlangt die unmittelbare Konsequenz: beim Erfolg das Ergebnis der
+  Aktion, beim Misserfolg einen konkreten Preis, eine Komplikation oder eine
+  Weigerung. Das Setup wird nicht wiederholt, und nur anwesende NPCs sprechen.
+- Die Folge wird wie jede andere DM-/NPC-Zeile gepostet und als eigener
+  `aftermath`-Eintrag in die Turn-Historie übernommen, damit der nächste Turn den
+  Ausgang kennt.
+- Schlägt der zweite Call fehl (Provider-Fehler oder zwei ungültige Antworten),
+  bleibt das Wurfergebnis stehen. Der Server postet eine kurze neutrale Meldung
+  statt einer erfundenen Konsequenz.
+- Nach **Abbrechen** oder einem Wurf-Fehler gibt es keine Folge-Erzählung.
+  Der Dev-Button **Wurf-Test** bleibt ein einpassiger Spike ohne Folge.
 
 ---
 
@@ -706,7 +730,7 @@ BASE_URL=http://127.0.0.1:11434/v1
 1. PC aus Foundry importieren; Name, Level, HP, AC und wichtige Skills sind korrekt.
 2. Szene starten; DM beschreibt die Taverne auf Deutsch, englische Regelbegriffe sind erlaubt.
 3. Mit allen drei NPCs sprechen; jeder bleibt in seiner OGAS-Persona und bezieht sich auf seine Beziehung zum SC.
-4. Ein sozialer Check wird als Angebot mit Würfelwahl gezeigt und nach der Wahl **in Foundry** gewürfelt; Augen, Modifikator, Total und Verdikt stehen sofort im Chat.
+4. Ein sozialer Check wird als Angebot mit Würfelwahl gezeigt und nach der Wahl **in Foundry** gewürfelt; Augen, Modifikator, Total und Verdikt stehen sofort im Chat, danach erzählt der DM die unmittelbare Konsequenz.
 5. Affinität ändert sich nachvollziehbar und **überlebt einen Server-Neustart**.
 6. Ein Geheimnis wird nur unter definierten Bedingungen preisgegeben, sonst zurückgehalten.
 7. Der DM würfelt nie selbst und erfindet keine Ergebnisse.
@@ -726,7 +750,7 @@ BASE_URL=http://127.0.0.1:11434/v1
 | M5 | Orchestrator + MockAdapter | gescripteter Turn läuft end-to-end |
 | M5.5 | Adressierung: `@`-Dropdown, Rede, OOC | `@Name`, mehrere Ziele und `@DM` funktionieren im Panel |
 | M5.6 | Check-Angebot, Wurfdetails, Sprecherfarben, TTS | Checks starten erst per Button, Ergebnis ist im Chat ablesbar |
-| M6 | Context-Builder + Two-Pass + echter LLM-Turn | valide Antwort, Würfe korrekt eingebunden |
+| M6 | Two-Pass nach Checks: Folge-Erzählung mit finalem Wurfergebnis | Erfolg/Misserfolg erzeugt unterschiedliche Konsequenz, kein zweiter Check im Folge-Call |
 | M7 | NPC-State, Beziehungen, Wissen, Persistenz | Broks Haltung ändert sich und bleibt |
 | M8 | Taverne-Abnahme + Doku | alle 8 Kriterien erfüllt |
 
@@ -751,8 +775,12 @@ Geheimnisse. M5.6 ist umgesetzt: Checks werden nur noch als Angebot mit
 Würfelwahl-Buttons gepostet und erst nach `checkDecision` gewürfelt; das
 Ergebnis nennt Augen, Modifikator, Total und SG (bei Vorteil/Nachteil beide
 d20-Augen), Sprecher haben kontrastreiche Farben im Panel, und optional liest
-die Web Speech API Narration und Dialog vor. Nächster Schritt: M6
-(Context-Builder, Two-Pass, echter LLM-Turn im Foundry-Ablauf).
+die Web Speech API Narration und Dialog vor. M6 ist umgesetzt: Nach dem Wurf
+folgt ein zweiter Modell-Call mit dem finalen Ergebnis; er erzählt nur die
+unmittelbare Konsequenz, schlägt keinen Check vor, ändert keinen State und wird
+als `aftermath` in die Turn-Historie übernommen. Scheitert er, bleibt das
+Wurfergebnis ohne erfundene Konsequenz stehen. Nächster Schritt: M7 (NPC-State,
+Beziehungen, Wissen, Persistenz).
 
 ---
 
