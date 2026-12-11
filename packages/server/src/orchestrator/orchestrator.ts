@@ -1,4 +1,13 @@
-import type { ChatDelivery, ServerMessage } from "@virtual-dm/shared";
+import {
+  parseComposerInput,
+  resolveComposerTargets,
+  type ChatDelivery,
+  type Npc,
+  type Scene,
+  type SceneNpc,
+  type SceneStateMessage,
+  type ServerMessage,
+} from "@virtual-dm/shared";
 
 import {
   AdventureParseError,
@@ -8,14 +17,20 @@ import {
 } from "../adventure/parser";
 import { RollError, type ImportedPc, type RollOutcome, type RollRequest } from "../bridge";
 import { LlmError } from "../llm/errors";
-import { buildSystemPrompt } from "../llm/prompt";
+import { buildOocPrompt, buildSystemPrompt } from "../llm/prompt";
 import { generateTurn, type TurnGeneration } from "../llm/turn";
 import type { LlmAdapter, LlmMessage } from "../llm/types";
 import { silentLogger, type Logger } from "../logger";
-import { buildTurnBriefing, collectSceneFacts, type TurnHistoryEntry } from "./context";
+import {
+  buildOocBriefing,
+  buildTurnBriefing,
+  collectSceneFacts,
+  type TurnHistoryEntry,
+} from "./context";
 import {
   acceptTurn,
   buildCheckDelivery,
+  buildSpeechDelivery,
   buildTurnDeliveries,
   formatCheckOutcome,
   type AcceptedTurn,
@@ -49,6 +64,8 @@ export interface Orchestrator {
   load(): Promise<void>;
   startScene(clientId: string): void;
   handleAction(clientId: string, text: string): void;
+  /** Send the current scene + present NPCs to one client or to everyone. */
+  sendSceneState(clientId?: string): void;
   /** Wait for in-flight turns (tests and graceful shutdown). */
   idle(): Promise<void>;
   readonly loaded: boolean;
@@ -120,6 +137,50 @@ export function createOrchestrator(options: OrchestratorOptions): Orchestrator {
     } catch (error) {
       logger.warn("Could not append the campaign log", error);
     }
+  };
+
+  const emptySceneState = (): SceneStateMessage => ({
+    type: "sceneState",
+    sceneId: null,
+    title: null,
+    presentNpcs: [],
+  });
+
+  const buildSceneState = (): SceneStateMessage => {
+    const current = state;
+    if (current.status !== "ready") {
+      return emptySceneState();
+    }
+
+    const pc = options.getPc();
+    const pcId = pc === null ? "pc-unimported" : pcDomainId(pc.foundryActorId);
+    const adventure = resolvePcReferences(current.adventure, pcId);
+    const scene = adventure.scenes.find((candidate) => candidate.id === current.sceneId);
+    if (scene === undefined) {
+      return emptySceneState();
+    }
+
+    const npcs: SceneNpc[] = presentNpcs(scene, adventure).map((npc) => ({
+      id: npc.id,
+      name: npc.name,
+      occupation: npc.ogas.occupation,
+      img: npc.img,
+    }));
+    return {
+      type: "sceneState",
+      sceneId: scene.id,
+      title: scene.name,
+      presentNpcs: npcs,
+    };
+  };
+
+  const sendSceneState = (clientId?: string): void => {
+    const message = buildSceneState();
+    if (clientId === undefined) {
+      transport.broadcast(message);
+      return;
+    }
+    transport.sendTo(clientId, message);
   };
 
   const load = async (): Promise<void> => {
@@ -201,7 +262,14 @@ export function createOrchestrator(options: OrchestratorOptions): Orchestrator {
     return current;
   };
 
-  const turn = async (clientId: string, action: string | null, opening: boolean): Promise<void> => {
+  type TurnIntent =
+    { kind: "action"; text: string } | { kind: "speech"; text: string; targetLabels: string[] };
+
+  const turn = async (
+    clientId: string,
+    intent: TurnIntent | null,
+    opening: boolean,
+  ): Promise<void> => {
     const pc = options.getPc();
     if (pc === null) {
       notice("Kein Charakter importiert. Bitte zuerst den PC importieren.", clientId);
@@ -226,9 +294,34 @@ export function createOrchestrator(options: OrchestratorOptions): Orchestrator {
       return;
     }
 
-    const npcs = scene.presentNpcIds
-      .map((id) => adventure.npcs.find((npc) => npc.id === id))
-      .filter((npc) => npc !== undefined);
+    const npcs = presentNpcs(scene, adventure);
+    if (opening) {
+      sendSceneState();
+    }
+
+    let speech: { targets: Npc[]; text: string } | null = null;
+    if (!opening && intent !== null && intent.kind === "speech") {
+      const resolved = resolveComposerTargets(
+        intent.targetLabels,
+        npcs.map((npc) => ({ id: npc.id, name: npc.name })),
+      );
+      if (resolved.kind === "invalid") {
+        notice(resolved.message, clientId);
+        return;
+      }
+
+      const byId = new Map(npcs.map((npc) => [npc.id, npc]));
+      const targets = resolved.targets
+        .map((target) => byId.get(target.id))
+        .filter((npc): npc is Npc => npc !== undefined);
+      if (targets.length !== resolved.targets.length) {
+        notice("Mindestens ein Adressat ist nicht mehr anwesend.", clientId);
+        return;
+      }
+      speech = { targets, text: intent.text };
+    }
+
+    const actionText = opening ? null : (intent?.text ?? null);
     const facts = collectSceneFacts(npcs, adventure.facts);
 
     const briefing = buildTurnBriefing({
@@ -239,15 +332,28 @@ export function createOrchestrator(options: OrchestratorOptions): Orchestrator {
       pcId,
       pc: pc.sheet,
       history,
-      action,
+      action: actionText,
+      speech:
+        speech === null
+          ? null
+          : { targetNames: speech.targets.map((npc) => npc.name), text: speech.text },
       opening,
     });
 
     if (opening) {
       await appendLog({ type: "sceneStart", clientId, sceneId: scene.id });
       notice("Der DM eröffnet die Szene …", clientId);
+    } else if (speech !== null) {
+      await appendLog({
+        type: "speech",
+        clientId,
+        text: speech.text,
+        targetNpcIds: speech.targets.map((npc) => npc.id),
+      });
+      postDeliveries([buildSpeechDelivery(pc.sheet, pc.foundryActorId, speech.text)]);
+      notice("Der DM überlegt …", clientId);
     } else {
-      await appendLog({ type: "playerAction", clientId, text: action ?? "" });
+      await appendLog({ type: "playerAction", clientId, text: actionText ?? "" });
       notice("Der DM überlegt …", clientId);
     }
 
@@ -295,10 +401,17 @@ export function createOrchestrator(options: OrchestratorOptions): Orchestrator {
       }
     }
 
+    const historyKind: TurnHistoryEntry["kind"] = opening
+      ? "opening"
+      : speech !== null
+        ? "speech"
+        : "action";
     history = [
       ...history,
       {
-        action: action ?? "(opening)",
+        kind: historyKind,
+        action: speech?.text ?? actionText ?? "(opening)",
+        ...(speech === null ? {} : { targets: speech.targets.map((npc) => npc.name) }),
         narration: accepted.narration,
         dialogue: accepted.dialogue.map((line) => ({ name: line.npc.name, text: line.text })),
         outcome: outcome === null ? null : formatCheckOutcome(outcome),
@@ -309,8 +422,12 @@ export function createOrchestrator(options: OrchestratorOptions): Orchestrator {
       type: "turn",
       clientId,
       sceneId: scene.id,
-      mode: opening ? "opening" : "action",
-      action,
+      mode: opening ? "opening" : speech !== null ? "speech" : "action",
+      action: actionText,
+      speech:
+        speech === null
+          ? null
+          : { text: speech.text, targetNpcIds: speech.targets.map((npc) => npc.id) },
       fallback: generation.fallback,
       attempts: generation.attempts,
       narration: accepted.narration,
@@ -319,6 +436,49 @@ export function createOrchestrator(options: OrchestratorOptions): Orchestrator {
       outcome: outcome === null ? null : formatCheckOutcome(outcome),
       usage: generation.completion.usage,
     });
+  };
+
+  /**
+   * Out-of-character question: plain text, no turn JSON, no checks, no state,
+   * no turn history and no DM-only material in the prompt.
+   */
+  const answerOoc = async (clientId: string, question: string): Promise<void> => {
+    await appendLog({ type: "dmQuestion", clientId, text: question });
+    notice("Der DM überlegt …", clientId);
+
+    const pc = options.getPc();
+    const current = state;
+    let campaignTitle: string | null = null;
+    let scene: Scene | null = null;
+    let npcs: Npc[] = [];
+
+    if (current.status === "ready") {
+      campaignTitle = current.adventure.meta.title;
+      const pcId = pc === null ? "pc-unimported" : pcDomainId(pc.foundryActorId);
+      const adventure = resolvePcReferences(current.adventure, pcId);
+      scene = adventure.scenes.find((candidate) => candidate.id === current.sceneId) ?? null;
+      npcs = scene === null ? [] : presentNpcs(scene, adventure);
+    }
+
+    const briefing = buildOocBriefing({
+      campaignTitle,
+      scene,
+      npcs,
+      pc: pc?.sheet ?? null,
+      question,
+    });
+
+    const completion = await adapter.complete({
+      system: buildOocPrompt({ language }),
+      messages: [{ role: "user", content: briefing }],
+      temperature: 0.5,
+    });
+
+    const answer = completion.text.trim();
+    const text =
+      answer.length === 0 ? "Der Spielleiter hat gerade keine Antwort." : answer.slice(0, 8000);
+    transport.sendTo(clientId, { type: "dmAnswer", text });
+    await appendLog({ type: "dmAnswer", clientId, text, usage: completion.usage });
   };
 
   const start = (clientId: string, task: () => Promise<void>): void => {
@@ -353,18 +513,46 @@ export function createOrchestrator(options: OrchestratorOptions): Orchestrator {
       start(clientId, () => turn(clientId, null, true));
     },
 
+    sendSceneState,
+
     handleAction(clientId, text) {
-      const action = text.trim();
-      if (action.length === 0) {
+      const input = text.trim();
+      if (input.length === 0) {
         return;
       }
-      start(clientId, () => turn(clientId, action, false));
+
+      const parsed = parseComposerInput(input);
+      if (parsed.kind === "invalid") {
+        notice(parsed.message, clientId);
+        return;
+      }
+      if (parsed.kind === "dm") {
+        start(clientId, () => answerOoc(clientId, parsed.text));
+        return;
+      }
+      if (parsed.kind === "speech") {
+        start(clientId, () =>
+          turn(
+            clientId,
+            { kind: "speech", text: parsed.text, targetLabels: parsed.targets },
+            false,
+          ),
+        );
+        return;
+      }
+      start(clientId, () => turn(clientId, { kind: "action", text: parsed.text }, false));
     },
 
     async idle() {
       await Promise.allSettled([...running]);
     },
   };
+}
+
+function presentNpcs(scene: Scene, adventure: ParsedAdventure): Npc[] {
+  return scene.presentNpcIds
+    .map((id) => adventure.npcs.find((npc) => npc.id === id))
+    .filter((npc): npc is Npc => npc !== undefined);
 }
 
 /** Stable campaign id for the imported character, used in relationship edges. */

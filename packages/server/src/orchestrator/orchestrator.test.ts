@@ -277,6 +277,107 @@ describe("createOrchestrator", () => {
       }),
     ]);
   });
+
+  it("posts the player's exact words and addresses only the chosen NPCs", async () => {
+    const { orchestrator, adapter, recorded } = buildOrchestrator({
+      responses: [
+        {
+          narration: "Beide sehen dich an.",
+          dialogue: [{ npcId: "brok", text: "Setz dich." }],
+        },
+      ],
+    });
+
+    await orchestrator.load();
+    orchestrator.handleAction("cli_1", "@Brok, @Mara: Setzt euch.");
+    await orchestrator.idle();
+
+    const deliveries = chatMessages(recorded);
+    expect(deliveries[0]).toMatchObject({
+      speaker: { alias: "Aelin", actorId: "ActorAelin00001", img: null },
+      content: "<p>Setzt euch.</p>",
+    });
+    expect(deliveries[1]).toMatchObject({ speaker: { alias: "Spielleiter" } });
+
+    const prompt = adapter.calls[0]?.messages[0]?.content ?? "";
+    expect(prompt).toContain("# Player speech");
+    expect(prompt).toContain("Targets: Brok, Mara");
+    expect(prompt).toContain("Setzt euch.");
+    expect(prompt).not.toContain("# Player action");
+  });
+
+  it("rejects an addressed statement atomically when a target is not present", async () => {
+    const { orchestrator, adapter, recorded } = buildOrchestrator({
+      responses: [{ narration: "Niemand antwortet.", dialogue: [] }],
+    });
+
+    await orchestrator.load();
+    orchestrator.handleAction("cli_1", "@Brok, @Bork Hallo.");
+    await orchestrator.idle();
+
+    expect(adapter.calls).toHaveLength(0);
+    expect(chatMessages(recorded)).toHaveLength(0);
+    expect(notices(recorded).join(" ")).toContain('Unbekanntes Ziel "@Bork"');
+  });
+
+  it("answers OOC in plain text without secrets or a turn JSON call", async () => {
+    const { orchestrator, adapter, recorded } = buildOrchestrator({
+      responses: ["Vorteil: Du würfelst 2d20 und nimmst den höheren Wert."],
+    });
+
+    await orchestrator.load();
+    orchestrator.handleAction("cli_1", "@DM Wie funktioniert Vorteil?");
+    await orchestrator.idle();
+
+    expect(adapter.calls).toHaveLength(1);
+    const call = adapter.calls[0];
+    expect(call?.system).toContain("out-of-character");
+    expect(call?.messages[0]?.content).toContain("Wie funktioniert Vorteil?");
+    expect(call?.messages[0]?.content).not.toContain("Hat die Karawane verraten.");
+    expect(call?.messages[0]?.content).not.toContain("karawane-ziel");
+
+    const answers = recorded.filter((entry) => entry.message.type === "dmAnswer");
+    expect(answers).toHaveLength(1);
+    expect(answers[0]?.message).toMatchObject({
+      type: "dmAnswer",
+      text: "Vorteil: Du würfelst 2d20 und nimmst den höheren Wert.",
+    });
+    expect(chatMessages(recorded)).toHaveLength(0);
+  });
+
+  it("answers OOC even without a PC or a loaded adventure", async () => {
+    const { orchestrator, adapter, recorded } = buildOrchestrator({
+      responses: ["Das ist eine reine Regelfrage."],
+      pc: null,
+      adventure: null,
+    });
+
+    orchestrator.handleAction("cli_1", "@DM Was ist ein Gelegenheitsangriff?");
+    await orchestrator.idle();
+
+    expect(adapter.calls).toHaveLength(1);
+    expect(recorded.some((entry) => entry.message.type === "dmAnswer")).toBe(true);
+  });
+
+  it("broadcasts the scene state when the scene opens", async () => {
+    const { orchestrator, recorded } = buildOrchestrator({
+      responses: [{ narration: "Der Regen fällt.", dialogue: [] }],
+    });
+
+    await orchestrator.load();
+    orchestrator.startScene("cli_1");
+    await orchestrator.idle();
+
+    const states = recorded.flatMap((entry) =>
+      entry.message.type === "sceneState" ? [entry.message] : [],
+    );
+    expect(states).toHaveLength(1);
+    expect(states[0]).toMatchObject({
+      sceneId: "taverne",
+      title: expect.stringContaining("Taverne"),
+    });
+    expect(states[0]?.presentNpcs.map((npc) => npc.id)).toEqual(["brok", "mara", "vael"]);
+  });
 });
 
 describe("pcDomainId", () => {

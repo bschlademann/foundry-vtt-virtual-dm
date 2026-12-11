@@ -43,6 +43,9 @@ const orchestrator = createOrchestrator({
   language: config.language,
 });
 
+hub.onConnect((client) => {
+  orchestrator.sendSceneState(client.id);
+});
 hub.onMessage((client, message) => {
   switch (message.type) {
     case "playerAction":
@@ -62,6 +65,7 @@ hub.onDisconnect((client) => {
 });
 
 await orchestrator.load();
+orchestrator.sendSceneState();
 
 logger.info(
   `WebSocket hub listening on ws://127.0.0.1:${hub.port} ` +

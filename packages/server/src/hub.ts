@@ -37,6 +37,7 @@ export interface HubClient {
 }
 
 export type MessageHandler = (client: HubClient, message: ClientMessage) => void;
+export type ConnectHandler = (client: HubClient) => void;
 export type DisconnectHandler = (client: HubClient) => void;
 
 export interface Hub {
@@ -47,6 +48,8 @@ export interface Hub {
   /** Sends to every authenticated client, returns the number of recipients. */
   broadcast(message: ServerMessage): number;
   onMessage(handler: MessageHandler): void;
+  /** Fires after a successful hello, before any later client message. */
+  onConnect(handler: ConnectHandler): void;
   onDisconnect(handler: DisconnectHandler): void;
   close(): Promise<void>;
 }
@@ -86,6 +89,7 @@ export async function startHub(options: HubOptions): Promise<Hub> {
   const states = new WeakMap<WebSocket, SocketState>();
   const clients = new Map<string, { socket: WebSocket; client: HubClient }>();
   const messageHandlers: MessageHandler[] = [];
+  const connectHandlers: ConnectHandler[] = [];
   const disconnectHandlers: DisconnectHandler[] = [];
 
   await new Promise<void>((resolve, reject) => {
@@ -207,6 +211,13 @@ export async function startHub(options: HubOptions): Promise<Hub> {
           `Client "${message.client.name} ${message.client.version}" connected from ${remote}`,
         );
         logger.debug(`Assigned client id ${client.id}`);
+        for (const handler of connectHandlers) {
+          try {
+            handler(client);
+          } catch (error) {
+            logger.error("Connect handler failed", error);
+          }
+        }
         return;
       }
 
@@ -308,6 +319,9 @@ export async function startHub(options: HubOptions): Promise<Hub> {
     },
     onMessage(handler) {
       messageHandlers.push(handler);
+    },
+    onConnect(handler) {
+      connectHandlers.push(handler);
     },
     onDisconnect(handler) {
       disconnectHandlers.push(handler);

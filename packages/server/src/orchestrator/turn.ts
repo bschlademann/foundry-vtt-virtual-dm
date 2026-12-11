@@ -5,6 +5,7 @@ import {
   type AbilityKey,
   type ChatDelivery,
   type Npc,
+  type PcSheet,
   type Scene,
   type SkillKey,
   type Turn,
@@ -115,6 +116,14 @@ export function buildTurnDeliveries(turn: AcceptedTurn): ChatDelivery[] {
   }
 
   return deliveries;
+}
+
+/** The player's spoken words, posted under the PC's own chat identity. */
+export function buildSpeechDelivery(pc: PcSheet, actorId: string, text: string): ChatDelivery {
+  return {
+    speaker: { alias: pc.name, actorId, img: pc.img },
+    content: toChatContent(text),
+  };
 }
 
 export function buildCheckDelivery(outcome: RollOutcome): ChatDelivery {

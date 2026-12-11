@@ -122,6 +122,11 @@ async function startTestServer() {
         dialogue: [],
         check: { type: "skill", skill: "itm", dc: 99, reason: "Brok einschüchtern" },
       },
+      {
+        narration: "Brok hebt den Krug.",
+        dialogue: [{ npcId: "brok", text: "Dann setz dich." }],
+      },
+      "Vorteil bedeutet: Du würfelst 2d20 und nimmst den höheren Wert.",
     ],
   });
 
@@ -134,6 +139,7 @@ async function startTestServer() {
     logger: silentLogger,
   });
 
+  hub.onConnect((client) => orchestrator.sendSceneState(client.id));
   hub.onMessage((client, message) => {
     switch (message.type) {
       case "playerAction":
@@ -165,6 +171,9 @@ describe("orchestrator integration", () => {
       client: { name: "test-module", version: "0.1.0" },
     });
     await wire.waitFor("welcome");
+
+    const sceneState = await wire.waitFor("sceneState");
+    expect(sceneState.presentNpcs.map((npc) => npc.id)).toEqual(["brok", "mara", "vael"]);
 
     wire.send({ type: "actorImport", actorId: "ActorAelin00001", sheet: PC_SHEET });
     const imported = await wire.waitFor("notice");
@@ -201,6 +210,24 @@ describe("orchestrator integration", () => {
       message.messages.some((delivery) => delivery.content.includes("gegen SG 30")),
     );
     expect(verdict.messages[0]?.content).toContain("Misserfolg");
+
+    wire.send({ type: "playerAction", text: "@Brok Setzt euch." });
+    const spoken = await wire.waitFor("postChat", (message) =>
+      message.messages.some((delivery) => delivery.speaker.alias === "Aelin"),
+    );
+    expect(spoken.messages[0]).toMatchObject({
+      speaker: { alias: "Aelin", actorId: "ActorAelin00001" },
+    });
+    expect(spoken.messages[0]?.content).toContain("Setzt euch.");
+
+    const speechReply = await wire.waitFor("postChat", (message) =>
+      message.messages.some((delivery) => delivery.content.includes("Dann setz dich.")),
+    );
+    expect(speechReply.messages.some((delivery) => delivery.speaker.alias === "Brok")).toBe(true);
+
+    wire.send({ type: "playerAction", text: "@DM Was ist Vorteil?" });
+    const answer = await wire.waitFor("dmAnswer");
+    expect(answer.text).toContain("2d20");
 
     wire.socket.close();
   });

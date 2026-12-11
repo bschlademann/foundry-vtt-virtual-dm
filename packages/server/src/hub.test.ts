@@ -1,4 +1,4 @@
-import type { ServerMessage } from "@virtual-dm/shared";
+import { PROTOCOL_VERSION, type ServerMessage } from "@virtual-dm/shared";
 import { WebSocket } from "ws";
 import { afterEach, describe, expect, it } from "vitest";
 
@@ -68,7 +68,7 @@ function sendJson(socket: WebSocket, value: unknown): void {
 function hello(token = TOKEN): Record<string, unknown> {
   return {
     type: "hello",
-    protocol: 1,
+    protocol: PROTOCOL_VERSION,
     token,
     client: { name: "vitest", version: "0.0.0" },
   };
@@ -115,7 +115,7 @@ describe("startHub", () => {
 
     sendJson(socket, {
       type: "hello",
-      protocol: 1,
+      protocol: PROTOCOL_VERSION,
       token: TOKEN,
       client: { name: "vitest" },
     });
@@ -134,12 +134,26 @@ describe("startHub", () => {
     sendJson(socket, hello());
     await expect(nextMessage(socket)).resolves.toMatchObject({
       type: "welcome",
-      protocol: 1,
+      protocol: PROTOCOL_VERSION,
       campaignId: null,
     });
 
     sendJson(socket, { type: "ping", at: 1234 });
     await expect(nextMessage(socket)).resolves.toEqual({ type: "pong", at: 1234 });
+  });
+
+  it("notifies connect handlers after a successful hello", async () => {
+    const hub = await startTestHub();
+    const socket = openSocket(hub);
+    await opened(socket);
+
+    const connected = new Promise<string>((resolve) => {
+      hub.onConnect((client) => resolve(client.id));
+    });
+
+    sendJson(socket, hello());
+    await expect(nextMessage(socket)).resolves.toMatchObject({ type: "welcome" });
+    await expect(connected).resolves.toMatch(/^cli_/);
   });
 
   it("rejects any message before the hello handshake", async () => {

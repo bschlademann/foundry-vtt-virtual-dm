@@ -7,6 +7,7 @@ import { parseAdventure, resolvePcReferences } from "../adventure/parser";
 import {
   acceptTurn,
   buildCheckDelivery,
+  buildSpeechDelivery,
   buildTurnDeliveries,
   formatCheckOutcome,
   toChatContent,
@@ -117,6 +118,34 @@ describe("buildTurnDeliveries", () => {
     expect(deliveries[1]).toEqual({
       speaker: { alias: "Brok", actorId: "ActorBrok0000001", img: "brok.webp" },
       content: "<p>Hör auf zu starren.</p>",
+    });
+  });
+});
+
+describe("buildSpeechDelivery", () => {
+  it("posts the exact spoken words under the player character", () => {
+    const delivery = buildSpeechDelivery(
+      {
+        name: "Aelin",
+        img: "aelin.webp",
+        level: 3,
+        classes: ["Schurkin"],
+        species: "Halbelf",
+        hp: { value: 21, max: 24, temp: 0 },
+        ac: 15,
+        profBonus: 2,
+        abilities: {},
+        saves: {},
+        skills: [],
+        items: [],
+      },
+      "ActorAelin00001",
+      "Setzt euch. <b>Jetzt</b>.",
+    );
+
+    expect(delivery).toEqual({
+      speaker: { alias: "Aelin", actorId: "ActorAelin00001", img: "aelin.webp" },
+      content: "<p>Setzt euch. &lt;b&gt;Jetzt&lt;/b&gt;.</p>",
     });
   });
 });

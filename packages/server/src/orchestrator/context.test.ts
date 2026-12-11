@@ -4,7 +4,7 @@ import type { PcSheet } from "@virtual-dm/shared";
 import { describe, expect, it } from "vitest";
 
 import { parseAdventure, resolvePcReferences } from "../adventure/parser";
-import { buildTurnBriefing, collectSceneFacts } from "./context";
+import { buildOocBriefing, buildTurnBriefing, collectSceneFacts } from "./context";
 
 const FIXTURE = new URL("../adventure/fixtures/taverne.md", import.meta.url);
 const PC_ID = "pc-ActorAelin00001";
@@ -96,6 +96,7 @@ describe("buildTurnBriefing", () => {
   it("trims history to the prompt window and flattens long text", async () => {
     const { adventure, scene, npcs } = await tavern();
     const history = Array.from({ length: 8 }, (_, index) => ({
+      kind: "action" as const,
       action: `Aktion ${index}`,
       narration: `Erzählung ${index}`,
       dialogue: [{ name: "Brok", text: "Hm." }],
@@ -118,5 +119,61 @@ describe("buildTurnBriefing", () => {
     expect(briefing).not.toContain("Aktion 1");
     expect(briefing).toContain("Aktion 2");
     expect(briefing).toContain("Erzählung 7");
+  });
+
+  it("renders an addressed statement with its targets", async () => {
+    const { adventure, scene, npcs } = await tavern();
+
+    const briefing = buildTurnBriefing({
+      campaignTitle: adventure.meta.title,
+      scene,
+      npcs,
+      facts: collectSceneFacts(npcs, adventure.facts),
+      pcId: PC_ID,
+      pc: PC_SHEET,
+      history: [
+        {
+          kind: "speech",
+          action: "Wo warst du?",
+          targets: ["Brok", "Mara"],
+          narration: "Beide schweigen.",
+          dialogue: [],
+          outcome: null,
+        },
+      ],
+      action: null,
+      speech: { targetNames: ["Brok", "Mara"], text: "Setzt euch." },
+      opening: false,
+    });
+
+    expect(briefing).toContain("# Player speech");
+    expect(briefing).toContain("Targets: Brok, Mara");
+    expect(briefing).toContain("Setzt euch.");
+    expect(briefing).toContain("Player to Brok, Mara: Wo warst du?");
+    expect(briefing).not.toContain("# Player action");
+  });
+});
+
+describe("buildOocBriefing", () => {
+  it("contains only public context and the question", async () => {
+    const { adventure, scene, npcs } = await tavern();
+
+    const briefing = buildOocBriefing({
+      campaignTitle: adventure.meta.title,
+      scene,
+      npcs,
+      pc: PC_SHEET,
+      question: "Wie funktioniert Vorteil?",
+    });
+
+    expect(briefing).toContain("# Public scene");
+    expect(briefing).toContain("Taverne „Zum Grünen Drachen“");
+    expect(briefing).toContain("## Brok");
+    expect(briefing).toContain("Occupation: Söldner");
+    expect(briefing).toContain("Wie funktioniert Vorteil?");
+    expect(briefing).not.toContain("Hat die Karawane verraten.");
+    expect(briefing).not.toContain("DM-only secrets");
+    expect(briefing).not.toContain("karawane-ziel");
+    expect(briefing).not.toContain("Goal:");
   });
 });

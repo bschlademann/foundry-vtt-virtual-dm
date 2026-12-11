@@ -10,11 +10,21 @@ import {
 
 /** One completed turn, kept only for the prompt window (not an archive). */
 export interface TurnHistoryEntry {
+  kind: "action" | "speech" | "opening";
+  /** Action text, spoken words, or "(opening)". */
   action: string;
+  /** NPC names for an addressed statement. */
+  targets?: string[];
   narration: string;
   dialogue: Array<{ name: string; text: string }>;
   /** Human-readable check result, when the turn had one. */
   outcome: string | null;
+}
+
+/** A statement the player addressed to one or more present NPCs. */
+export interface TurnSpeech {
+  targetNames: string[];
+  text: string;
 }
 
 export interface TurnBriefing {
@@ -27,9 +37,20 @@ export interface TurnBriefing {
   pcId: string;
   pc: PcSheet;
   history: TurnHistoryEntry[];
-  /** Player action, or null for the opening turn. */
+  /** Player action, or null for the opening turn or an addressed statement. */
   action: string | null;
+  /** Addressed statement, or null for a normal action. */
+  speech?: TurnSpeech | null;
   opening: boolean;
+}
+
+/** The public slice used for an out-of-character answer. */
+export interface OocBriefing {
+  campaignTitle: string | null;
+  scene: Scene | null;
+  npcs: Npc[];
+  pc: PcSheet | null;
+  question: string;
 }
 
 const HISTORY_WINDOW = 6;
@@ -57,7 +78,8 @@ export function collectSceneFacts(npcs: Npc[], facts: Fact[]): Fact[] {
  * never promoted into the system prompt.
  */
 export function buildTurnBriefing(briefing: TurnBriefing): string {
-  const { campaignTitle, scene, npcs, facts, pcId, pc, history, action, opening } = briefing;
+  const { campaignTitle, scene, npcs, facts, pcId, pc, history, action, speech, opening } =
+    briefing;
   const lines: string[] = [];
 
   lines.push("# Campaign", campaignTitle, "");
@@ -88,8 +110,92 @@ export function buildTurnBriefing(briefing: TurnBriefing): string {
   lines.push("");
 
   lines.push("# Player character");
+  appendPc(lines, pc, pcId);
+  lines.push("");
+
+  if (history.length > 0) {
+    lines.push("# Recent turns");
+    appendHistory(lines, history);
+    lines.push("");
+  }
+
+  if (opening) {
+    lines.push("# Opening");
+    lines.push(
+      "Start the scene. Describe the location and let the present NPCs react to the PC's arrival.",
+    );
+    lines.push("Do not propose a check during the opening unless the fiction clearly demands it.");
+  } else if (speech != null) {
+    lines.push("# Player speech");
+    lines.push(`Targets: ${speech.targetNames.join(", ")}`);
+    lines.push("Exact words:");
+    lines.push(speech.text);
+    lines.push("");
+    lines.push("Only the addressed NPCs may speak in dialogue.");
+  } else {
+    lines.push("# Player action");
+    lines.push(action ?? "");
+  }
+
+  return lines.join("\n").trim();
+}
+
+/**
+ * Build the user-role message for an OOC question.
+ *
+ * Deliberately limited to public material: no secret facts, no NPC knowledge
+ * states, no goals/stakes and no DM-only secrets.
+ */
+export function buildOocBriefing(briefing: OocBriefing): string {
+  const { campaignTitle, scene, npcs, pc, question } = briefing;
+  const lines: string[] = [];
+
+  if (campaignTitle !== null) {
+    lines.push("# Campaign", campaignTitle, "");
+  }
+
+  if (scene !== null) {
+    lines.push("# Public scene");
+    lines.push(`Name: ${scene.name}`);
+    if (scene.location.length > 0) {
+      lines.push(`Location: ${scene.location}`);
+    }
+    if (scene.description.length > 0) {
+      lines.push("", scene.description);
+    }
+    lines.push("");
+  }
+
+  if (npcs.length > 0) {
+    lines.push("# NPCs present");
+    for (const npc of npcs) {
+      lines.push(`## ${npc.name}`);
+      if (npc.ogas.occupation.length > 0) {
+        lines.push(`Occupation: ${npc.ogas.occupation}`);
+      }
+      if (npc.description.length > 0) {
+        lines.push(`Description: ${npc.description}`);
+      }
+      lines.push("");
+    }
+  }
+
+  if (pc !== null) {
+    lines.push("# Player character");
+    appendPc(lines, pc, null);
+    lines.push("");
+  }
+
+  lines.push("# Out-of-character question");
+  lines.push(question);
+
+  return lines.join("\n").trim();
+}
+
+function appendPc(lines: string[], pc: PcSheet, pcId: string | null): void {
+  const id = pcId === null ? "" : ` (id: ${pcId})`;
   lines.push(
-    `${pc.name} (id: ${pcId}) — ${pc.species ?? "unknown species"}, ` +
+    `${pc.name}${id} — ${pc.species ?? "unknown species"}, ` +
       `${pc.classes.join(", ") || "no class"}, level ${pc.level}`,
   );
   lines.push(
@@ -110,36 +216,22 @@ export function buildTurnBriefing(briefing: TurnBriefing): string {
         .join(", ")}`,
     );
   }
-  lines.push("");
+}
 
-  if (history.length > 0) {
-    lines.push("# Recent turns");
-    const recent = history.slice(-HISTORY_WINDOW);
-    recent.forEach((entry, index) => {
-      lines.push(`${index + 1}. Player: ${clip(entry.action)}`);
-      lines.push(`   DM: ${clip(entry.narration)}`);
-      for (const line of entry.dialogue) {
-        lines.push(`   ${line.name}: ${clip(line.text)}`);
-      }
-      if (entry.outcome !== null) {
-        lines.push(`   Check: ${entry.outcome}`);
-      }
-    });
-    lines.push("");
-  }
-
-  if (opening) {
-    lines.push("# Opening");
-    lines.push(
-      "Start the scene. Describe the location and let the present NPCs react to the PC's arrival.",
-    );
-    lines.push("Do not propose a check during the opening unless the fiction clearly demands it.");
-  } else {
-    lines.push("# Player action");
-    lines.push(action ?? "");
-  }
-
-  return lines.join("\n").trim();
+function appendHistory(lines: string[], history: TurnHistoryEntry[]): void {
+  const recent = history.slice(-HISTORY_WINDOW);
+  recent.forEach((entry, index) => {
+    const speaker =
+      entry.kind === "speech" ? `Player to ${entry.targets?.join(", ") || "someone"}` : "Player";
+    lines.push(`${index + 1}. ${speaker}: ${clip(entry.action)}`);
+    lines.push(`   DM: ${clip(entry.narration)}`);
+    for (const line of entry.dialogue) {
+      lines.push(`   ${line.name}: ${clip(line.text)}`);
+    }
+    if (entry.outcome !== null) {
+      lines.push(`   Check: ${entry.outcome}`);
+    }
+  });
 }
 
 function describeNpc(npc: Npc, pcName: string, pcId: string, facts: Fact[]): string[] {
