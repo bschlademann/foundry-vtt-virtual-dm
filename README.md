@@ -138,9 +138,37 @@ Auswertung, noch keine zweite Erzählung (M6). Vorschläge des Modells zu
 Beziehungen, Wissen oder Szenenwechsel werden protokolliert, aber erst in M7
 angewendet.
 
+### M5.5 ausprobieren (Adressierung und OOC)
+
+Das Eingabefeld kennt drei Absichten:
+
+| Eingabe                         | Bedeutung                        |
+| ------------------------------- | -------------------------------- |
+| `Ich ziehe mein Schwert.`       | Aktion                           |
+| `@Brok Wo warst du?`            | Rede an Brok                     |
+| `@Brok, @Mara: Setzt euch.`     | eine gemeinsame Aussage an beide |
+| `@DM Wie funktioniert Vorteil?` | OOC-Frage an den Spielleiter     |
+
+- Tippe `@` am Zeilenanfang: Es öffnet sich ein Dropdown mit den anwesenden
+  NPCs (Name, Beruf, Bild) und dem Eintrag **Spielleiter (OOC)**. Tippen filtert,
+  Pfeiltasten/Enter wählen, `,` hängt direkt `, @` für das nächste Ziel an.
+- Namen mit Leerzeichen oder Komma werden als `@[Alte Mara]` eingesetzt.
+- `@DM` (auch `@sl`, `@spielleiter`) ist eine reine Regel-/Hintergrundfrage:
+  Sie erscheint **nur im Panel**, nicht im Foundry-Chat, löst keinen Wurf aus und
+  sieht keine Geheimnisse. OOC und NPC-Ziele lassen sich nicht mischen.
+- Eine unbekannte, abwesende oder mehrdeutige Adresse lehnt die **ganze**
+  Nachricht ab; der Text bleibt im Feld und das Panel nennt den Grund. Der
+  Server parst dieselbe Zeile erneut und hat das letzte Wort.
+- Eine Rede an NPCs wird einmal als PC-Chatzeile gepostet; nur die adressierten
+  NPCs antworten. Ein führendes `\@` erzwingt eine Aktion mit wörtlichem
+  At-Zeichen.
+
+Nach Änderungen am Modul `pnpm build:module` ausführen und Foundry neu laden
+(F5), sonst läuft der alte Stand aus dem Speicher.
+
 ## Status
 
-Aktuell: **M0–M5** abgeschlossen. M1/M2 sind in der Foundry-Desktop-App
+Aktuell: **M0–M5.5** abgeschlossen. M1/M2 sind in der Foundry-Desktop-App
 abgenommen (PC-Import über `actor.toObject()`, normalisierte Charakter-Sicht,
 server-getriggerter Skill-Check mit genau einer dnd5e-Würfelkarte, DM-Auswertung
 im Chat). **M3** ist verifiziert: Ein echter Big-Pickle-Call über den
@@ -154,5 +182,8 @@ ein szenengroßes Kontextfenster, validiert den Turn-Contract, filtert Dialoge
 auf anwesende NPCs, klemmt SG auf 5–30, fordert Würfe über die Bridge an und
 protokolliert Aktionen und Turns. Ein Integrationstest führt Import,
 Szenenstart, Spieleraktion und Foundry-gewürfelten Check über den echten
-WebSocket-Hub aus. Nächster Schritt: **M6** (Context-Builder, Two-Pass,
-echter LLM-Turn im Foundry-Ablauf).
+WebSocket-Hub aus. **M5.5** ist umgesetzt und getestet: ein gemeinsamer Parser
+für Aktion/Rede/OOC, atomare Auflösung mehrerer Ziele, ein gefiltertes
+`@`-Dropdown mit Verkettung und Szenenkopf, PC-Redechatzeile sowie ein eigener
+OOC-Pfad ohne Geheimnisse und ohne Turn-Historie. Nächster Schritt: **M6**
+(Context-Builder, Two-Pass, echter LLM-Turn im Foundry-Ablauf).

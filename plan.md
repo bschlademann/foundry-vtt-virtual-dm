@@ -392,6 +392,47 @@ diese Szene und diese Aktion gebraucht wird. Die Historie bleibt auf die letzten
 6–10 Turns begrenzt; ältere Ereignisse werden zusammengefasst oder als Fakten
 persistiert und später gezielt nachgeladen.
 
+### 6.1 Adressierung im Panel (`@`)
+
+Eine Panel-Zeile hat genau eine Absicht. Der führende `@`-Block entscheidet sie:
+
+| Eingabe | Bedeutung |
+|---|---|
+| `Ich ziehe mein Schwert.` | Aktion (keine Adresse) |
+| `@Brok Wo warst du?` | Rede an Brok |
+| `@Brok, @Mara: Setzt euch.` | **eine** gemeinsame Aussage an beide |
+| `@[Alte Mara] Hallo` | Name mit Leerzeichen/Komma in Klammern |
+| `@DM Wie funktioniert Vorteil?` | OOC-Frage an den Spielleiter |
+| `\@Brok ist nur ein Name.` | wörtliches `@` in einer Aktion |
+
+- Mentions zählen **nur am Zeilenanfang**. `Ich sage @Brok, dass …` bleibt eine
+  Aktion; die Unterscheidung Aktion/Rede ist damit eindeutig.
+- Mehrere Ziele werden mit Komma getrennt (max. 10) und als **eine** Aussage
+  behandelt: eine PC-Chatzeile, ein sozialer Check, alle Ziele im Prompt und in
+  der Historie.
+- `@dm`, `@DM`, `@sl` und `@spielleiter` sind reserviert (case-insensitiv) und
+  nicht mit NPC-Zielen kombinierbar.
+- Treffer: exakte ID, dann exakter Name (case-insensitiv), dann eindeutiger
+  Präfix. Unbekannt, mehrdeutig, abwesend oder doppelt → die **ganze** Nachricht
+  wird abgelehnt; es wird nie teilweise gesendet.
+- Das Dropdown öffnet nur am Eingabestart bei `@`, filtert beim Tippen, blendet
+  bereits gewählte NPCs aus und bietet „Spielleiter (OOC)“ separat an. Auswahl
+  setzt `@Name ` bzw. `@[Name] ` ein; `,` oder Klick auf ein weiteres Ziel hängt
+  `, @` an (Verkettung).
+- Das Panel prüft die Zeile lokal (gleicher Parser wie der Server), behält sie
+  bei Fehlern im Feld und zeigt den Grund. Der Server parst autoritativ erneut.
+
+**Rede:** Die exakt gesprochenen Worte werden **einmal** als PC-Chatzeile
+(Alias/Actor/Bild des importierten SC) gepostet. Nur die adressierten NPCs dürfen
+im Turn antworten; andere reagieren höchstens über Narration.
+
+**OOC:** `@DM` startet keinen Turn. Der Server ruft das Modell ohne Turn-JSON
+auf (kein Wurf, keine State-/Szenenänderung, keine Turn-Historie) und antwortet
+nur im Panel (`dmAnswer`). Der Prompt enthält ausschließlich öffentlichen
+Kontext: keine `secret: true`-Fakten, keine NPC-`secrets`, keine
+Wissenszustände und keine Ziele/Stakes. Da PC-Wissen erst in M7 modelliert wird,
+formuliert die Antwort vorsichtig, was der SC wissen könnte.
+
 **Harte Regeln:**
 
 - Das Modell würfelt nie selbst.
@@ -410,10 +451,11 @@ persistiert und später gezielt nachgeladen.
   - `esmodules: ["dist/main.js"]`
 - **ApplicationV2-Panel:**
   - Verbindungsstatus
-  - Szenenkopf
+  - Szenenkopf mit anwesenden NPCs
   - Nachrichtenverlauf
-  - Eingabefeld
-  - Buttons: „PC importieren", „Szene starten", „Reset"
+  - Eingabefeld mit `@`-Dropdown (NPCs + Spielleiter OOC), lokaler Prüfung und
+    Erhalt der Eingabe bei Fehlern
+  - Buttons: „PC importieren", „Szene öffnen", „Check testen"
 - **PC-Import:**
   - GM wählt einen Actor.
   - Modul sendet `actor.toObject()` und eine normalisierte Sicht an den Server.
@@ -499,8 +541,11 @@ und liefert:
 1. **System:** Rolle, Regeln, Ausgabeschema, Sprachpolitik, Sicherheitsregeln.
 2. **Welt:** Kampagne, Szene, Ziel, anwesende NPCs, Beziehungen, relevantes Wissen.
 3. **Historie:** letzte Turns, ggf. zusammengefasst.
-4. **Spieleraktion.**
+4. **Spieleraktion** oder **Spieler-Rede** mit Zielnamen (nur adressierte NPCs
+   dürfen sprechen).
 5. **Zweiter Call:** Wurfergebnis und Erfolg/Misserfolg.
+6. **OOC-Call:** eigener Plain-Text-Prompt mit ausschließlich öffentlichem
+   Kontext (keine Geheimnisse, keine Wissenszustände, keine Turn-Historie).
 
 Sprachpolitik:
 
@@ -640,13 +685,14 @@ BASE_URL=http://127.0.0.1:11434/v1
 | M3 | Big-Pickle-Spike: Adapter + JSON | echter Call liefert valides Turn-JSON |
 | M4 | Schemas, Store, Markdown-Parser | Taverne parst fehlerfrei |
 | M5 | Orchestrator + MockAdapter | gescripteter Turn läuft end-to-end |
+| M5.5 | Adressierung: `@`-Dropdown, Rede, OOC | `@Name`, mehrere Ziele und `@DM` funktionieren im Panel |
 | M6 | Context-Builder + Two-Pass + echter LLM-Turn | valide Antwort, Würfe korrekt eingebunden |
 | M7 | NPC-State, Beziehungen, Wissen, Persistenz | Broks Haltung ändert sich und bleibt |
 | M8 | Taverne-Abnahme + Doku | alle 8 Kriterien erfüllt |
 
 M2 und M3 sind die größten technischen Risiken und laufen bewusst früh, teilweise parallel.
 
-**Stand:** M0–M5 umgesetzt. M1/M2 sind im Foundry abgenommen (Panel,
+**Stand:** M0–M5.5 umgesetzt. M1/M2 sind im Foundry abgenommen (Panel,
 PC-Import, server-getriggerter Check mit genau einer dnd5e-Würfelkarte,
 DM-Auswertung im Chat). M3 ist verifiziert: Ein echter Big-Pickle-Call über den
 Session-Adapter liefert ein valides Turn-JSON (`fallback: false`, 1 Versuch).
@@ -657,7 +703,11 @@ szenengroße Kontextfenster, validiert den Turn-Contract, filtert Dialoge auf
 anwesende NPCs, klemmt SG auf 5–30, fordert Würfe über die Bridge an und
 protokolliert Aktionen und Turns; ein Integrationstest spielt Import,
 Szenenstart, Spieleraktion und Foundry-gewürfelten Check über den echten
-WebSocket-Hub durch. Nächster Schritt: M6 (Context-Builder, Two-Pass, echter
+WebSocket-Hub durch. M5.5 ist getestet: Der gemeinsame Composer-Parser trennt
+Aktion, Rede und OOC, löst mehrere Ziele atomar auf, das Panel zeigt ein
+gefiltertes NPC-Dropdown mit Verkettung und Szenenkopf, Rede wird einmal als
+PC-Chatzeile gepostet, und OOC antwortet plain-text nur im Panel ohne
+Geheimnisse. Nächster Schritt: M6 (Context-Builder, Two-Pass, echter
 LLM-Turn im Foundry-Ablauf).
 
 ---
