@@ -1,5 +1,6 @@
 import { z } from "zod";
 
+import { KnowledgeStateSchema } from "./domain";
 import {
   ABILITY_LABELS_DE,
   AbilityKeySchema,
@@ -17,10 +18,6 @@ import {
  */
 
 const idString = z.string().min(1).max(128);
-
-export const KNOWLEDGE_STATES = ["knows", "believes", "suspects", "unaware"] as const;
-export const KnowledgeStateSchema = z.enum(KNOWLEDGE_STATES);
-export type KnowledgeState = z.infer<typeof KnowledgeStateSchema>;
 
 export const TurnDialogueSchema = z.object({
   npcId: idString,
