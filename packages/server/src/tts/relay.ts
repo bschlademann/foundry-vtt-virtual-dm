@@ -1,7 +1,7 @@
 import type { ServerMessage, TtsAudioMessage } from "@virtual-dm/shared";
 
 import { silentLogger, type Logger } from "../logger";
-import { emotionForSpeaker, plainTextFromChat, splitTtsText } from "./text";
+import { DEFAULT_MAX_CHARS, emotionForSpeaker, plainTextFromChat, splitTtsText } from "./text";
 import type { Synthesizer } from "./types";
 
 export interface RelayTransport {
@@ -48,7 +48,7 @@ const DEFAULT_CACHE_LIMIT = 200;
 export function createTtsRelay(options: TtsRelayOptions): TtsRelay {
   const logger = options.logger ?? silentLogger;
   const enabled = options.enabled ?? true;
-  const maxChars = options.maxChars ?? 700;
+  const maxChars = options.maxChars ?? DEFAULT_MAX_CHARS;
   const cacheLimit = options.cacheLimit ?? DEFAULT_CACHE_LIMIT;
   const randomId = options.randomId ?? (() => crypto.randomUUID());
 

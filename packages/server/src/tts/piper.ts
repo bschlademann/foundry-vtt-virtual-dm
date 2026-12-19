@@ -28,7 +28,27 @@ export interface PiperOptions {
   /** Absolute path to the .onnx voice model. */
   model: string;
   timeoutMs: number;
+  /** Seconds of silence between synthesized sentences. */
+  sentenceSilence: number;
+  /** Speech tempo multiplier; 1 keeps the model default. */
+  lengthScale: number;
   logger?: Logger;
+}
+
+/** Build one JSON line for the long-lived Python worker. */
+export function piperRequest(
+  id: string,
+  text: string,
+  emotion: string,
+  options: Pick<PiperOptions, "sentenceSilence" | "lengthScale">,
+): string {
+  return `${JSON.stringify({
+    id,
+    text,
+    emotion,
+    sentence_silence: options.sentenceSilence,
+    length_scale: options.lengthScale,
+  })}\n`;
 }
 
 interface PendingRequest {
@@ -156,7 +176,7 @@ export function createPiperSynthesizer(options: PiperOptions): Synthesizer {
         timer.unref?.();
 
         pending.set(id, { resolve, reject, timer });
-        const line = `${JSON.stringify({ id, text: clean, emotion })}\n`;
+        const line = piperRequest(id, clean, emotion, options);
         process.stdin.write(line, (error) => {
           if (error) {
             pending.delete(id);

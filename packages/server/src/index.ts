@@ -36,6 +36,8 @@ const synthesizer: Synthesizer = ttsEnabled
       python: config.ttsPython,
       model: config.ttsModel,
       timeoutMs: config.ttsTimeoutMs,
+      sentenceSilence: config.ttsSentenceSilence,
+      lengthScale: config.ttsLengthScale,
       logger,
     })
   : {
@@ -63,7 +65,13 @@ const transport = {
     return delivered;
   },
 };
-tts = createTtsRelay({ transport, synthesizer, enabled: ttsEnabled, logger });
+tts = createTtsRelay({
+  transport,
+  synthesizer,
+  enabled: ttsEnabled,
+  logger,
+  maxChars: config.ttsMaxChars,
+});
 const bridge = createBridge({ transport, logger });
 
 const orchestrator = createOrchestrator({

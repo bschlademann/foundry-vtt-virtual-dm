@@ -35,6 +35,12 @@ export interface ServerConfig {
   ttsModel: string;
   ttsPython: string;
   ttsTimeoutMs: number;
+  /** Seconds of silence inserted between sentences by Piper. */
+  ttsSentenceSilence: number;
+  /** Piper length scale; values above 1 slow the voice down. */
+  ttsLengthScale: number;
+  /** Maximum characters per synthesized audio chunk. */
+  ttsMaxChars: number;
 }
 
 const PROVIDERS: readonly ModelProvider[] = ["mock", "opencode", "openai-compatible"];
@@ -45,6 +51,9 @@ const TTS_ENGINES: readonly TtsEngine[] = ["piper", "off"];
 const DEFAULT_PORT = 8787;
 const DEFAULT_CAMPAIGN_DIR = "./campaigns/fluesterwald";
 const DEFAULT_TTS_TIMEOUT_MS = 30_000;
+const DEFAULT_TTS_SENTENCE_SILENCE = 0.25;
+const DEFAULT_TTS_LENGTH_SCALE = 1.0;
+const DEFAULT_TTS_MAX_CHARS = 1_500;
 const DEFAULT_TTS_MODEL = resolve(
   homedir(),
   ".cache",
@@ -119,6 +128,21 @@ export function loadConfig(
     ttsModel: resolve(baseDir, env.TTS_MODEL ?? DEFAULT_TTS_MODEL),
     ttsPython: env.PIPER_PYTHON ?? "python",
     ttsTimeoutMs: parseTtsTimeout(env.TTS_TIMEOUT_MS),
+    ttsSentenceSilence: parseTtsFloat(
+      env.TTS_SENTENCE_SILENCE,
+      DEFAULT_TTS_SENTENCE_SILENCE,
+      0,
+      1,
+      "TTS_SENTENCE_SILENCE",
+    ),
+    ttsLengthScale: parseTtsFloat(
+      env.TTS_LENGTH_SCALE,
+      DEFAULT_TTS_LENGTH_SCALE,
+      0.8,
+      1.3,
+      "TTS_LENGTH_SCALE",
+    ),
+    ttsMaxChars: parseTtsMaxChars(env.TTS_MAX_CHARS),
   };
 }
 
@@ -162,4 +186,34 @@ function parseTtsTimeout(raw: string | undefined): number {
     );
   }
   return timeout;
+}
+
+function parseTtsFloat(
+  raw: string | undefined,
+  fallback: number,
+  min: number,
+  max: number,
+  name: string,
+): number {
+  if (raw === undefined || raw === "") {
+    return fallback;
+  }
+
+  const value = Number(raw);
+  if (!Number.isFinite(value) || value < min || value > max) {
+    throw new Error(`Invalid ${name} "${raw}". Expected a number between ${min} and ${max}.`);
+  }
+  return value;
+}
+
+function parseTtsMaxChars(raw: string | undefined): number {
+  if (raw === undefined || raw === "") {
+    return DEFAULT_TTS_MAX_CHARS;
+  }
+
+  const value = Number(raw);
+  if (!Number.isInteger(value) || value < 200 || value > 3_000) {
+    throw new Error(`Invalid TTS_MAX_CHARS "${raw}". Expected an integer between 200 and 3000.`);
+  }
+  return value;
 }

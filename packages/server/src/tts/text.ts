@@ -10,7 +10,7 @@ const NARRATOR_ALIASES = new Set(["spielleiter", "erz√§hler", "erzaehler", "erz√
 /** Emotions that read well for NPC voices; drunk/sleepy/disgusted are avoided. */
 const NPC_EMOTIONS = ["amused", "neutral", "neutral", "surprised", "angry", "whisper"] as const;
 
-const DEFAULT_MAX_CHARS = 700;
+export const DEFAULT_MAX_CHARS = 1_500;
 
 /** Mirrors the module's chat-to-log conversion, without keeping HTML tags. */
 export function plainTextFromChat(content: string): string {

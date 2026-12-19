@@ -4,7 +4,8 @@ One process loads the model once, then answers newline-delimited JSON requests
 on stdin. Keeping the model hot avoids a process start per narration line, and
 using JSON lines keeps the Node side free of Python-specific parsing.
 
-Request:  {"id":"1","text":"...","emotion":"neutral"}
+Request:  {"id":"1","text":"...","emotion":"neutral",
+           "sentence_silence":0.25,"length_scale":1.0}
 Response: {"id":"1","audio":"<base64 WAV>"} or {"id":"1","error":"..."}
 """
 
@@ -48,7 +49,13 @@ def main() -> int:
 
             emotion = str(request.get("emotion", "neutral"))
             speaker_id = speaker_map.get(emotion, fallback)
-            config = SynthesisConfig(speaker_id=speaker_id)
+            sentence_silence = max(0.0, min(1.0, float(request.get("sentence_silence", 0.25))))
+            length_scale = max(0.8, min(1.3, float(request.get("length_scale", 1.0))))
+            config = SynthesisConfig(
+                speaker_id=speaker_id,
+                sentence_silence=sentence_silence,
+                length_scale=length_scale,
+            )
 
             buffer = io.BytesIO()
             with wave.open(buffer, "wb") as wav_file:
