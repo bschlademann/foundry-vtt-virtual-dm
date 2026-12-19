@@ -2,7 +2,7 @@ import { mkdir, mkdtemp, readFile, readdir, rm, stat, writeFile } from "node:fs/
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import type { Campaign, Fact, Npc, PcRecord, Scene } from "@virtual-dm/shared";
+import type { Campaign, Fact, Npc, NpcProfile, PcRecord, Quest, Scene } from "@virtual-dm/shared";
 import { afterEach, describe, expect, it } from "vitest";
 
 import { createCampaignStore, StoreError } from "./campaign-store";
@@ -91,6 +91,32 @@ const fact: Fact = {
   secret: true,
 };
 
+const profile: NpcProfile = {
+  npcId: "brok",
+  appearance: "Kräftiger Zwerg mit wettergegerbtem Gesicht.",
+  aliases: ["der Zwerg am Wandtisch"],
+  firstSeen: { sceneId: "taverne", at: "2026-12-19T18:12:00Z", turnId: "turn_1" },
+  lastSeen: { sceneId: "taverne", at: "2026-12-19T18:20:00Z", turnId: "turn_2" },
+  knowledge: [
+    {
+      text: "Brok bewacht die Karawane.",
+      sceneId: "taverne",
+      at: "2026-12-19T18:12:00Z",
+      turnId: "turn_1",
+    },
+  ],
+  questIds: ["q-karawane"],
+};
+
+const quest: Quest = {
+  id: "q-karawane",
+  title: "Wohin fuhr die Karawane?",
+  status: "open",
+  summary: "Das Ziel der Karawane herausfinden.",
+  npcIds: ["brok"],
+  sceneId: "taverne",
+};
+
 const temporaryDirectories: string[] = [];
 
 async function createStore() {
@@ -112,7 +138,7 @@ describe("createCampaignStore", () => {
     const { rootDir, store } = await createStore();
 
     await store.ensureLayout();
-    for (const directory of ["npcs", "actors", "scenes", "facts", "log"]) {
+    for (const directory of ["npcs", "actors", "scenes", "facts", "profiles", "quests", "log"]) {
       await expect(stat(join(rootDir, directory))).resolves.toBeDefined();
     }
 
@@ -121,16 +147,22 @@ describe("createCampaignStore", () => {
     await store.saveNpc(brok);
     await store.saveScene(scene);
     await store.saveFact(fact);
+    await store.saveProfile(profile);
+    await store.saveQuest(quest);
 
     expect(await store.getCampaign()).toEqual(createdCampaign);
     expect(await store.getPc("pc-aelin")).toEqual(pc);
     expect(await store.getNpc("brok")).toEqual(brok);
     expect(await store.getScene("taverne")).toEqual(scene);
     expect(await store.getFact("karawane-ziel")).toEqual(fact);
+    expect(await store.getProfile("brok")).toEqual(profile);
+    expect(await store.getQuest("q-karawane")).toEqual(quest);
     expect(await store.listPcs()).toEqual([pc]);
     expect(await store.listNpcs()).toEqual([brok]);
     expect(await store.listScenes()).toEqual([scene]);
     expect(await store.listFacts()).toEqual([fact]);
+    expect(await store.listProfiles()).toEqual([profile]);
+    expect(await store.listQuests()).toEqual([quest]);
   });
 
   it("writes pretty JSON atomically and can overwrite it", async () => {
@@ -171,6 +203,8 @@ describe("createCampaignStore", () => {
 
     await expect(store.getNpc("../campaign")).rejects.toBeInstanceOf(StoreError);
     await expect(store.saveNpc({ ...brok, id: "../evil" })).rejects.toBeInstanceOf(StoreError);
+    await expect(store.getProfile("../campaign")).rejects.toBeInstanceOf(StoreError);
+    await expect(store.saveQuest({ ...quest, id: "../evil" })).rejects.toBeInstanceOf(StoreError);
     expect(await readdir(rootDir)).toEqual([]);
   });
 

@@ -6,13 +6,17 @@ import {
   CampaignSchema,
   DomainIdSchema,
   FactSchema,
+  NpcProfileSchema,
   NpcSchema,
   PcRecordSchema,
+  QuestSchema,
   SceneSchema,
   type Campaign,
   type Fact,
   type Npc,
+  type NpcProfile,
   type PcRecord,
+  type Quest,
   type Scene,
 } from "@virtual-dm/shared";
 
@@ -70,7 +74,29 @@ const FACT_KIND: EntityKind<Fact> = {
   getId: (value) => value.id,
 };
 
-const LAYOUT_DIRECTORIES = ["npcs", "actors", "scenes", "facts", "log"] as const;
+const PROFILE_KIND: EntityKind<NpcProfile> = {
+  directory: "profiles",
+  label: "NPC profile",
+  parse: (value) => NpcProfileSchema.parse(value),
+  getId: (value) => value.npcId,
+};
+
+const QUEST_KIND: EntityKind<Quest> = {
+  directory: "quests",
+  label: "quest",
+  parse: (value) => QuestSchema.parse(value),
+  getId: (value) => value.id,
+};
+
+const LAYOUT_DIRECTORIES = [
+  "npcs",
+  "actors",
+  "scenes",
+  "facts",
+  "profiles",
+  "quests",
+  "log",
+] as const;
 
 /**
  * Migrations run in order from the stored version up to
@@ -104,6 +130,15 @@ export interface CampaignStore {
   saveFact(fact: Fact): Promise<Fact>;
   listFacts(): Promise<Fact[]>;
 
+  /** PC-visible, public NPC journal and quest links (M9). */
+  getProfile(npcId: string): Promise<NpcProfile | null>;
+  saveProfile(profile: NpcProfile): Promise<NpcProfile>;
+  listProfiles(): Promise<NpcProfile[]>;
+
+  getQuest(id: string): Promise<Quest | null>;
+  saveQuest(quest: Quest): Promise<Quest>;
+  listQuests(): Promise<Quest[]>;
+
   readAdventure(): Promise<string | null>;
   saveAdventure(markdown: string): Promise<void>;
 
@@ -120,7 +155,8 @@ export interface CampaignStore {
  *
  * Layout (see plan §8.5):
  *   campaign.json, adventure.md, npcs/<id>.json, actors/<id>.json,
- *   scenes/<id>.json, facts/<id>.json, log/YYYY-MM-DD.jsonl
+ *   scenes/<id>.json, facts/<id>.json, profiles/<npcId>.json,
+ *   quests/<id>.json, log/YYYY-MM-DD.jsonl
  *
  * JSON writes are atomic. Every read re-validates its schema, so a hand-edited
  * file cannot quietly poison the orchestrator's state.
@@ -213,6 +249,14 @@ export function createCampaignStore(options: CampaignStoreOptions): CampaignStor
     getFact: (id) => getEntity(FACT_KIND, id),
     saveFact: (fact) => saveEntity(FACT_KIND, fact),
     listFacts: () => listEntities(FACT_KIND),
+
+    getProfile: (npcId) => getEntity(PROFILE_KIND, npcId),
+    saveProfile: (profile) => saveEntity(PROFILE_KIND, profile),
+    listProfiles: () => listEntities(PROFILE_KIND),
+
+    getQuest: (id) => getEntity(QUEST_KIND, id),
+    saveQuest: (quest) => saveEntity(QUEST_KIND, quest),
+    listQuests: () => listEntities(QUEST_KIND),
 
     async readAdventure() {
       try {
