@@ -547,11 +547,11 @@ Server nutzt die Stufe für Machbarkeit/DC:
 
 | Disposition | none (kein Risiko/Opfer) | minor (kleines Risiko/Opfer) | significant (großes Risiko/Opfer) |
 |---|---|---|---|
-| friendly | willing/kein Check | hesitant, DC 10 | hesitant, DC 20 |
-| indifferent | hesitant, DC 10 | hesitant, DC 20 | unwilling (bis Haltungswechsel) |
-| hostile | hesitant, DC 10 (keine Hilfe, kein Schaden) | unwilling (bis Haltungswechsel) | unwilling (bis Haltungswechsel) |
+| friendly | willing/kein Check | hesitant, DC 15 | hesitant, DC 20 |
+| indifferent | hesitant, DC 15 | hesitant, DC 20 | unwilling (bis Haltungswechsel) |
+| hostile | hesitant, DC 20 (keine Hilfe, kein Schaden) | unwilling (bis Haltungswechsel) | unwilling (bis Haltungswechsel) |
 
-- DCs sind Bänder (10/20), serverseitig auf 5–30 geklemmt. Wenn später
+- DCs sind Bänder (15/20), serverseitig auf 5–30 geklemmt. Wenn später
   NPC-Statblocks genutzt werden, kann die Regel auf `max(Band, 15 bzw. INT)`
   erweitert werden; MVP bleibt bei der Matrix.
 - Bei „so ill-disposed“, dass keine Bitte dieser Art realistisch ist: `unwilling`,
@@ -899,7 +899,7 @@ Wurfergebnis ohne erfundene Konsequenz stehen. M7 ist umgesetzt: NPC-State
 History) wird atomar persistiert und überlebt einen Neustart; veraltete Labels
 bleiben nicht als aktueller Stand im Prompt. Soziale Influence wird
 serverseitig aus Disposition und Risiko klassifiziert – `willing`/`unwilling`
-ohne Check, nur `hesitant` mit kanonischem SG 10/20. Die öffentliche
+ohne Check, nur `hesitant` mit kanonischem SG 15/20. Die öffentliche
 Turn-Historie liegt als begrenzter Ringpuffer in `history.json`; der
 Prompt/OOC-Kontext sieht nur die letzten 6 Turns. M8 ist dokumentiert und
 durch Typecheck, Tests und Build abgesichert; die Foundry-Tavernenabnahme bleibt

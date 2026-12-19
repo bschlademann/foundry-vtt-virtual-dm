@@ -212,7 +212,7 @@ Nach Änderungen am Modul `pnpm build:module` ausführen und Foundry neu laden
   Server berechnet Machbarkeit und SG deterministisch aus Disposition und Risiko:
   `willing` und `unwilling` erzeugen **keinen** Check (das Panel zeigt eine kurze
   Nachricht), nur `hesitant` öffnet das bekannte Check-Angebot mit kanonischem
-  SG 10 oder 20. Ein zusätzlicher Modell-Call findet nicht statt.
+  SG 15 oder 20. Ein zusätzlicher Modell-Call findet nicht statt.
 - **Öffentliche Historie:** `history.json` speichert höchstens 20 kompakte,
   öffentliche Turns; das Promptfenster bleibt auf die letzten 6 Einträge
   begrenzt. `@DM` nutzt dasselbe Fenster, antwortet aber nur im Panel und
