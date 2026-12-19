@@ -4,6 +4,7 @@ import { fileURLToPath } from "node:url";
 
 import { loadConfig } from "../config";
 import { loadDotEnv } from "../env";
+import { parseAdventure } from "../adventure/parser";
 import { createCampaignStore } from "../store/campaign-store";
 
 /**
@@ -40,5 +41,18 @@ if (existing === null) {
 
 await store.saveAdventure(markdown);
 
+// Also materialize NPC/fact/scene JSON so M7 state changes can persist per-entity.
+const adventure = parseAdventure(markdown);
+for (const npc of adventure.npcs) {
+  await store.saveNpc(npc);
+}
+for (const fact of adventure.facts) {
+  await store.saveFact(fact);
+}
+for (const scene of adventure.scenes) {
+  await store.saveScene(scene);
+}
+
 console.log(`Seeded tavern adventure into ${store.rootDir}`);
+console.log(`Materialized ${adventure.npcs.length} NPCs, ${adventure.facts.length} facts, ${adventure.scenes.length} scenes as JSON.`);
 console.log("Start the server and press F5 in Foundry after rebuilding the module.");

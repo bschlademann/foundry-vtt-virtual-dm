@@ -39,6 +39,9 @@ const orchestrator = createOrchestrator({
   requestRoll: (clientId, request) => bridge.requestRoll(clientId, request),
   readAdventure: () => store.readAdventure(),
   appendLog: (entry) => store.appendLog(entry),
+  saveNpc: (npc) => store.saveNpc(npc),
+  listNpcs: () => store.listNpcs(),
+  listFacts: () => store.listFacts(),
   logger,
   language: config.language,
 });

@@ -5,6 +5,7 @@ import {
   resolveComposerTargets,
   type CheckDecisionMessage,
   type ChatDelivery,
+  type Fact,
   type Npc,
   type RollMode,
   type Scene,
@@ -40,6 +41,7 @@ import {
   type AcceptedCheck,
   type AcceptedTurn,
 } from "./turn";
+import { applyTurnState } from "./state";
 
 const HISTORY_WINDOW = 6;
 const CHAT_BATCH_SIZE = 10;
@@ -60,6 +62,11 @@ export interface OrchestratorOptions {
   readAdventure(): Promise<string | null>;
   /** Optional JSONL sink for actions and turns. */
   appendLog?(entry: Record<string, unknown>): Promise<unknown>;
+  /** Persist NPC state changes (M7). */
+  saveNpc?(npc: Npc): Promise<unknown>;
+  /** Load persisted NPCs/facts to overlay on the parsed adventure (M7). */
+  listNpcs?(): Promise<Npc[]>;
+  listFacts?(): Promise<Fact[]>;
   logger?: Logger;
   language?: string;
   /** How long a player may take to choose a roll mode. */
@@ -158,6 +165,19 @@ export function createOrchestrator(options: OrchestratorOptions): Orchestrator {
       await options.appendLog(entry);
     } catch (error) {
       logger.warn("Could not append the campaign log", error);
+    }
+  };
+
+  const persistNpcs = async (npcs: Npc[]): Promise<void> => {
+    if (options.saveNpc === undefined || npcs.length === 0) {
+      return;
+    }
+    for (const npc of npcs) {
+      try {
+        await options.saveNpc(npc);
+      } catch (error) {
+        logger.warn(`Could not persist NPC "${npc.id}"`, error);
+      }
     }
   };
 
@@ -269,13 +289,29 @@ export function createOrchestrator(options: OrchestratorOptions): Orchestrator {
         logger.warn(`adventure.md line ${warning.line}: ${warning.message}`);
       }
 
-      state = { status: "ready", adventure, sceneId: adventure.meta.start };
+      let merged = adventure;
+      try {
+        const [storedNpcs, storedFacts] = await Promise.all([
+          options.listNpcs?.() ?? Promise.resolve([]),
+          options.listFacts?.() ?? Promise.resolve([]),
+        ]);
+        merged = overlayPersistedState(adventure, storedNpcs, storedFacts);
+        if (storedNpcs.length > 0 || storedFacts.length > 0) {
+          logger.info(
+            `Overlayed persisted state (${storedNpcs.length} NPCs, ${storedFacts.length} facts)`,
+          );
+        }
+      } catch (error) {
+        logger.warn("Could not load persisted NPC/fact state; using adventure.md defaults", error);
+      }
+
+      state = { status: "ready", adventure: merged, sceneId: merged.meta.start };
       history = [];
       historyPcId = null;
       logger.info(
-        `Loaded adventure "${adventure.meta.title}" ` +
-          `(${adventure.scenes.length} scenes, ${adventure.npcs.length} NPCs, ` +
-          `${adventure.facts.length} facts, ${adventure.warnings.length} warnings)`,
+        `Loaded adventure "${merged.meta.title}" ` +
+          `(${merged.scenes.length} scenes, ${merged.npcs.length} NPCs, ` +
+          `${merged.facts.length} facts, ${merged.warnings.length} warnings)`,
       );
     } catch (error) {
       state = {
@@ -476,8 +512,33 @@ export function createOrchestrator(options: OrchestratorOptions): Orchestrator {
     for (const warning of accepted.warnings) {
       logger.warn(warning);
     }
-    if (generation.turn.state != null) {
-      logger.info("Model proposed state changes; applying them is M7 work.");
+    const stateResult = applyTurnState(generation.turn.state, {
+      npcs,
+      facts,
+      pcId,
+      scene,
+    });
+    for (const warning of stateResult.warnings) {
+      logger.warn(warning);
+    }
+    if (stateResult.changedNpcIds.length > 0) {
+      const changed = new Set(stateResult.changedNpcIds);
+      const updatedNpcs = npcs.filter((npc) => changed.has(npc.id));
+      await persistNpcs(updatedNpcs);
+      // Keep in-memory adventure aligned so the next turn sees the new state.
+      const updatedById = new Map(updatedNpcs.map((npc) => [npc.id, npc]));
+      loaded.adventure = {
+        ...loaded.adventure,
+        npcs: loaded.adventure.npcs.map((npc) => updatedById.get(npc.id) ?? npc),
+      };
+      await appendLog({
+        type: "stateApplied",
+        clientId,
+        sceneId: scene.id,
+        affinity: stateResult.applied.affinity,
+        knowledge: stateResult.applied.knowledge,
+        npcIds: stateResult.changedNpcIds,
+      });
     }
     if (generation.turn.scene != null) {
       logger.info("Model proposed scene changes; applying them is M7 work.");
