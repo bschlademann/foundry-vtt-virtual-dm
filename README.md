@@ -13,7 +13,8 @@ Foundry VTT (Desktop-App)          Virtual-DM Server (Node/TS)
   virtual-dm Modul        <--WS-->   Orchestrator + LLM-Adapter
   • Chat-Panel                       Campaign-Store (JSON)
   • PC-Import                        Markdown-Parser
-  • Würfe / ChatMessage
+  • Würfe / ChatMessage              Piper (offline, WAV) → ttsAudio
+  • Audio-Queue
 ```
 
 - **Das Modul** ist dünn: UI, Foundry-Aktionen, WebSocket-Brücke.
@@ -34,7 +35,8 @@ docs/adr/   Architekturentscheidungen
 
 ## Entwicklung
 
-Voraussetzungen: Node ≥ 22 und pnpm.
+Voraussetzungen: Node ≥ 22 und pnpm. Für das optionale Offline-Vorlesen zusätzlich
+Python 3 (nur lokal).
 
 ```bash
 pnpm install
@@ -45,7 +47,45 @@ pnpm dev:server   # WebSocket-Server starten
 ```
 
 Konfiguration: `.env.example` nach `.env` kopieren, `TOKEN` setzen und in den
-Moduleinstellungen denselben Token eintragen.
+Moduleinstellungen denselben Token eintragen. Mit `PROTOCOL_VERSION = 5` müssen
+Server und Modul aus demselben Stand gebaut sein.
+
+### Offline-TTS mit Piper einrichten
+
+Der Server kann alle Texte, die bereits im Foundry-Chat oder im Panel stehen, mit
+Piper lokal als WAV erzeugen. Es werden keine Texte an einen Cloud-Dienst
+gesendet und kein API-Key benötigt. Das Modell liegt außerhalb des Repos unter
+`$HOME/.cache/virtual-dm/piper` und landet damit nicht in Git.
+
+Einmalig auf Windows (PowerShell):
+
+```powershell
+python -m pip install --user piper-tts==1.9.2
+
+$voiceDir = "$HOME\.cache\virtual-dm\piper"
+New-Item -ItemType Directory -Force $voiceDir | Out-Null
+$base = "https://huggingface.co/rhasspy/piper-voices/resolve/main/de/de_DE/thorsten_emotional/medium"
+Invoke-WebRequest "$base/de_DE-thorsten_emotional-medium.onnx" `
+  -OutFile "$voiceDir\de_DE-thorsten_emotional-medium.onnx"
+Invoke-WebRequest "$base/de_DE-thorsten_emotional-medium.onnx.json" `
+  -OutFile "$voiceDir\de_DE-thorsten_emotional-medium.onnx.json"
+```
+
+In `.env` sind `TTS_ENGINE=piper` (Default), `TTS_MODEL` (Default: obiger Pfad),
+`PIPER_PYTHON` (Default: `python`) und `TTS_TIMEOUT_MS` (Default: `30000`)
+optional. Für ein anderes Python kann `PIPER_PYTHON` ein absoluter Pfad sein.
+`TTS_ENGINE=off` schaltet die Audio-Erzeugung auf dem Server komplett ab.
+
+Danach in Foundry unter _Einstellungen → Moduleinstellungen → Virtual DM_
+**Virtual DM: Vorlesen (TTS)** aktivieren und als **TTS-Quelle** _Piper (offline,
+Server)_ wählen. _Systemstimmen (Web Speech)_ bleibt als Fallback ohne
+Server-Modell verfügbar; _Aus_ deaktiviert das Vorlesen im Modul.
+
+Der Python-Prozess wird beim ersten Bedarf gestartet und hält das Modell im
+Speicher. Wiederholte Zeilen werden zwischengespeichert. Fehlt Piper oder das
+Modell, laufen Chat und Spielflow normal weiter; es gibt dann nur keine
+Audio-Nachrichten. Die Stimme `thorsten_emotional` ist CC0, die Piper-Engine
+selbst GPL.
 
 ### Modul in Foundry installieren
 
@@ -189,9 +229,11 @@ Das Eingabefeld kennt drei Absichten:
   bzw. deterministisch vergebene Farben. Der Log-Hintergrund ist bewusst dunkel,
   damit alle Farben lesbar bleiben.
 - **TTS:** In den Moduleinstellungen gibt es **Virtual DM: Vorlesen (TTS)**
-  (default aus). Aktiviert liest der Chromium-Renderer Narration, NPC-Dialog und
-  OOC-Antworten über die Systemstimmen (`de-DE`) vor – ohne Modell und ohne
-  externen Dienst.
+  (default aus) und **TTS-Quelle**. _Piper_ lässt den Server Narration,
+  NPC-Dialog und OOC-Antworten offline als WAV erzeugen; das Modul spielt die
+  Audio-Nachrichten in der Chat-Reihenfolge ab. _Systemstimmen_ nutzt weiterhin
+  die Web Speech API (`de-DE`) direkt im Chromium-Renderer. Vertont wird nur, was
+  schon im Chat oder Panel sichtbar ist.
 
 Nach Änderungen am Modul `pnpm build:module` ausführen und Foundry neu laden
 (F5), sonst läuft der alte Stand aus dem Speicher.
@@ -269,3 +311,8 @@ werden in `profiles/` bzw. `quests/` persistiert, als `knownNpcs` beim Connect u
 nach Turns/Aftermath ans Panel gesendet und dort im Register „Bekannte NPCs“
 dargestellt; GM-Geheimnisse, Ziele und verborgene Wissenszustände bleiben
 ausgeschlossen. Die visuelle Foundry-Prüfung des Registers steht noch aus.
+**Piper-TTS** ist umgesetzt und getestet: Der Server erzeugt öffentliche Chat-
+und OOC-Zeilen offline mit dem lokalen Thorsten-Modell, sendet die WAVs in Chunks
+als `ttsAudio` (Protokoll v5), und das Modul spielt sie in der richtigen
+Reihenfolge ab. Die Systemstimme bleibt als `ttsMode: "system"`-Fallback erhalten.
+Die akustische Abnahme in der Foundry-Desktop-App steht noch aus.
