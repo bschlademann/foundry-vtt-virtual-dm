@@ -1046,9 +1046,9 @@ einem Dialog stand. Die Foundry-Sichtprüfung des Registers bleibt manuell.
 
 - Vollständiger Markdown-Abenteuer-Parser mit mehreren Szenen.
 - Szenenübergänge und vollständiges Quest-Tracking über mehrere Szenen (M9
-  enthält nur öffentliche Titel/Status und NPC-Links).
+  enthält nur öffentliche Titel/Status und NPC-Links); Stufenplan in §16.
 - Schreibzugriff auf Charakterbögen (HP, Zustände, Inventar).
-- Kampf mit Initiative und Gegnern.
+- Kampf mit Initiative und Gegnern; Stufenplan in §16.
 - Mehrere Spieler, GM-Relay, Remote-Clients.
 - Voice-Ausgabe und Spracheingabe.
 - Embeddings/Retrieval für große Kampagnen.
@@ -1068,3 +1068,93 @@ einem Dialog stand. Die Foundry-Sichtprüfung des Registers bleibt manuell.
 - Exakter User-Data-Pfad der Desktop-App für die Modul-Installation.
 
 Diese Punkte werden in den Spikes M1–M3 geklärt, bevor der eigentliche Orchestrator gebaut wird.
+
+---
+
+## 16. Roadmap: Exploration- und Kampf-Pillar
+
+Das Sozial-Pillar funktioniert im Beispielsetting, weil die Autorität serverseitig
+liegt: Das Modell schlägt `risk`/`interaction` vor, `resolveInfluence` klassifiziert
+deterministisch aus Disposition und Risiko, der Server würfelt und schreibt den
+State. Genau dieses Muster gilt auch für Exploration und Kampf: **das Modell darf
+nie würfeln oder Spielzustand besitzen.**
+
+### Grundsatz
+
+- Modell: Vorschläge, Absichten, Narration.
+- Server: Regeln, Würfel, Szenen-/Orts-/Kampfzustand, Persistenz.
+- Modul: Anzeige und Eingabe; Foundry-Dokumente werden über das Modul syncisiert,
+  nicht direkt vom Server beschrieben.
+- Nur öffentliche Daten in Prompt und Nachrichten; DM-Geheimnisse bleiben durch
+  `secret`-Fakten/NPC-Secrets geschützt.
+
+### Stufe 0 – Abschluss sauber machen (klein)
+
+`turn.scene.ended` wird im Turn-Schema geparst, aber in `state.ts` nicht
+angewendet; `campaign.json.currentSceneId` bleibt deshalb immer `taverne`.
+
+- `applyTurnState` um Szenenwechsel erweitern.
+- Quest abschließen, sobald der Ziel-Fakt öffentlich wurde.
+- `currentSceneId` fortschreiben und die nächste Szene laden.
+- Nutzt das bestehende `sceneState`-Nachrichtenformat; kein Protokoll-Bump.
+
+Warum zuerst: ohne verlässliches „fertig" lässt sich keine zweite Szene testen
+und Exploration keinen Ortswechsel auslösen.
+
+### Stufe 1 – Exploration Light (mittel, größter Hebel)
+
+Fast die gesamte vorhandene Check-Kette wird wiederverwendet:
+`checkOffer` → `checkDecision` → Wurf → Aftermath-Call → `state.knowledge[]`.
+
+- `AdventureLocationSchema` in `packages/shared/src/adventure.ts` besitzt heute
+  nur `parentId`; um `exits`, `hiddenFacts`, `searchDc` und `discovered` erweitern.
+- `buildTurnBriefing` in `context.ts` um aktuellen Ort, Ausgänge und bereits
+  entdeckte Fakten ergänzen.
+- Prompt: Bewegung und Suche sind Checks mit `per`/`inv`; das Modell benennt nur
+  die Absicht, der Server löst sie aus dem Ortsgraphen auf.
+- Erkenntnisgewinn läuft über den bestehenden `state.knowledge[]`-Pfad.
+- Testszene: „Waldweg nach Thornwald" mit zwei Orten und einem versteckten Fakt
+  hinter SG 15 Wahrnehmung.
+- Kein neues Protokoll, kein Modul-Rebuild nötig.
+
+### Stufe 2 – Exploration Full (größer)
+
+- Entdeckungs-Ledger pro PC statt nur NPC-Wissen.
+- Investigation Clock: Fortschritt statt Alles-oder-Nichts, damit mehrere
+  Fehlwürfe eine Szene nicht blockieren (gleiches Muster wie das Brok-Problem).
+- Reisezeit, Wetter, optionale Begegnungen; Ort im Panel sichtbar.
+- Protokoll-Bump auf 6 und Modul-Update erforderlich.
+
+### Stufe 3 – Kampf-Grundlage (groß, neue State-Machine)
+
+- Neue Entity `enemy`/`statblock`: RK, TP, Initiativbonus, Angriffe als
+  Würfelausdrücke, Reichweite.
+- Encounter-State auf dem Server: Teilnehmer, Initiative, Runde, aktiver Zug,
+  TP und Status. Angriff und Schaden würfelt der Server.
+- Das Modell darf nur taktische Optionen vorschlagen, keine Ergebnisse. Die
+  Prompt-Regel „Do not modify hit points, conditions..." ist entsprechend
+  umzuformulieren (`packages/server/src/llm/prompt.ts`).
+- Neue WS-Nachrichten `combatState`, `combatAction`, `combatDecision`,
+  `combatEnd`; `PROTOCOL_VERSION` 6; Panel mit Initiativliste und Aktionsbuttons.
+- Erster Test: ein Waldräuber-Überfall in der neuen Szene – ein Gegner, drei
+  Runden, danach Sieg oder Flucht zurück in Exploration.
+
+### Stufe 4 – Kampf vollständig (sehr groß)
+
+Statuseffekte, Bonusaktionen, Zauber mit Slots, Flächeneffekte, Deckung,
+Überraschung, Moral und Flucht. Foundry-Aktoren werden über das Modul mit TP und
+Status synchronisiert. NPC-Taktik bleibt an den Statblock gebunden, damit keine
+DM-Geheimnisse durchsickern. Sieg/Niederlage führt zurück in die Exploration.
+
+### Reihenfolge und Grenzen
+
+Exploration lässt sich fast komplett aus dem vorhandenen Check-Pfad bauen – geringes
+Risiko, schneller Erfolg. Kampf braucht eine echte State-Machine und neue
+Protokollnachrichten und kommt deshalb danach. Nicht beides gleichzeitig
+einführen; das LLM nie würfeln oder Foundry-Dokumente direkt vom Server mutieren
+lassen; Protokoll-Versionen nur bei tatsächlich neuen Nachrichten bumpen.
+
+### Nächster Schritt
+
+Stufe 0 und 1 zusammen umsetzen, mit Tests für Szenenwechsel, Ortsgraph und
+Suche, danach Foundry-Abnahme. Stufe 2–4 folgen erst nach dieser Hör-/Sichtprüfung.
