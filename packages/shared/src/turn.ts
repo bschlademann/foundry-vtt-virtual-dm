@@ -1,6 +1,6 @@
 import { z } from "zod";
 
-import { KnowledgeStateSchema } from "./domain";
+import { DispositionSchema, KnowledgeStateSchema } from "./domain";
 import {
   ABILITY_LABELS_DE,
   AbilityKeySchema,
@@ -66,9 +66,22 @@ export const KnowledgeChangeSchema = z.object({
 
 export type KnowledgeChange = z.infer<typeof KnowledgeChangeSchema>;
 
+/** Controlled NPC->PC relationship update (M7). */
+export const RelationshipChangeSchema = z.object({
+  fromId: idString,
+  toId: idString,
+  disposition: DispositionSchema.optional(),
+  label: z.string().max(200).optional(),
+  notes: z.string().max(2000).optional(),
+  reason: z.string().max(200).optional(),
+});
+
+export type RelationshipChange = z.infer<typeof RelationshipChangeSchema>;
+
 export const TurnStateSchema = z.object({
   affinity: z.array(AffinityChangeSchema).max(20).default([]),
   knowledge: z.array(KnowledgeChangeSchema).max(20).default([]),
+  relationships: z.array(RelationshipChangeSchema).max(20).default([]),
 });
 
 export type TurnState = z.infer<typeof TurnStateSchema>;

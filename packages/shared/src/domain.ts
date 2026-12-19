@@ -86,8 +86,13 @@ export const RELATIONSHIP_KINDS = [
 export const RelationshipKindSchema = z.enum(RELATIONSHIP_KINDS);
 export type RelationshipKind = z.infer<typeof RelationshipKindSchema>;
 
+export const DISPOSITIONS = ["hostile", "indifferent", "friendly"] as const;
+export const DispositionSchema = z.enum(DISPOSITIONS);
+export type Disposition = z.infer<typeof DispositionSchema>;
+
 export const RelationshipHistoryEntrySchema = z.object({
-  delta: z.number().int(),
+  disposition: DispositionSchema.optional(),
+  delta: z.number().int().optional(),
   reason: z.string().max(200).default(""),
   at: isoTimestamp,
 });
@@ -95,14 +100,15 @@ export const RelationshipHistoryEntrySchema = z.object({
 export type RelationshipHistoryEntry = z.infer<typeof RelationshipHistoryEntrySchema>;
 
 /**
- * A directed edge: `fromId` feels `affinity` towards `toId`.
+ * A directed edge: `fromId` feels `disposition`/`affinity` towards `toId`.
  *
- * `kind` is deliberately separate from the number: a rivalry can warm up and a
- * romance can cool down without changing what the relationship is.
+ * `disposition` is the primary 5e social attitude; `affinity` is a secondary
+ * long-term track. `kind` is separate from both.
  */
 export const RelationshipSchema = z.object({
   fromId: DomainIdSchema,
   toId: DomainIdSchema,
+  disposition: DispositionSchema.default("indifferent"),
   affinity: z.number().int().min(AFFINITY_MIN).max(AFFINITY_MAX).default(0),
   kind: RelationshipKindSchema.default("other"),
   label: z.string().max(200).default(""),

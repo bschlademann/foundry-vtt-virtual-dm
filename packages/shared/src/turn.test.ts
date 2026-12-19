@@ -45,6 +45,16 @@ describe("TurnSchema", () => {
     expect(turn.scene).toBeUndefined();
   });
 
+  it("accepts relationship state updates", () => {
+    const turn = TurnSchema.parse({
+      narration: "Brok entspannt sich.",
+      state: {
+        relationships: [{ fromId: "brok", toId: "pc-aelin", disposition: "friendly", label: "respektiert den SC", reason: "Missverständnis geklärt" }],
+      },
+    });
+    expect(turn.state?.relationships[0]?.disposition).toBe("friendly");
+  });
+
   it("treats null check and state as absent", () => {
     const turn = TurnSchema.parse({ narration: "Stille.", check: null, state: null });
 
