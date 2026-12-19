@@ -17,6 +17,12 @@ import wave
 from piper_tts import PiperVoice
 from piper_tts.config import SynthesisConfig
 
+# Node writes the JSON lines as UTF-8. On Windows Python otherwise decodes stdin
+# with cp1252: "ü" becomes "Ã¼" and espeak says "Tilde" instead of the umlaut.
+for stream in (sys.stdin, sys.stdout, sys.stderr):
+    if hasattr(stream, "reconfigure"):
+        stream.reconfigure(encoding="utf-8")
+
 
 def main() -> int:
     if len(sys.argv) != 2:
@@ -55,7 +61,8 @@ def main() -> int:
         except Exception as error:  # noqa: BLE001 - a bad line must not kill the worker
             response = {"id": request_id, "error": str(error)}
 
-        print(json.dumps(response, ensure_ascii=False), flush=True)
+        # Keep the JSON line pure ASCII; the WAV payload is base64 anyway.
+        print(json.dumps(response, ensure_ascii=True), flush=True)
 
     return 0
 

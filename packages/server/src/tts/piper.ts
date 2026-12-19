@@ -7,6 +7,21 @@ import type { Synthesizer } from "./types";
 
 const WORKER_SCRIPT = fileURLToPath(new URL("../../scripts/piper_synth.py", import.meta.url));
 
+/**
+ * Build the exact Python launch used by the worker. UTF-8 is forced twice on
+ * purpose: `-X utf8` / `PYTHONUTF8` cover the process, and the helper itself
+ * reconfigures its streams in case it is started directly.
+ */
+export function piperLaunchOptions(
+  options: Pick<PiperOptions, "model">,
+  env: NodeJS.ProcessEnv = process.env,
+): { args: string[]; env: NodeJS.ProcessEnv } {
+  return {
+    args: ["-X", "utf8", "-u", WORKER_SCRIPT, options.model],
+    env: { ...env, PYTHONUTF8: "1" },
+  };
+}
+
 export interface PiperOptions {
   /** Python executable that has piper-tts installed. */
   python: string;
@@ -82,9 +97,11 @@ export function createPiperSynthesizer(options: PiperOptions): Synthesizer {
       throw new Error("Piper synthesizer is closed.");
     }
 
-    const process = spawn(options.python, ["-u", WORKER_SCRIPT, options.model], {
+    const launch = piperLaunchOptions(options);
+    const process = spawn(options.python, launch.args, {
       stdio: ["pipe", "pipe", "pipe"],
       windowsHide: true,
+      env: launch.env,
     });
     process.stdout.on("data", onStdout);
     process.stderr.on("data", (chunk: Buffer) => {
