@@ -45,6 +45,35 @@ describe("TurnSchema", () => {
     expect(turn.scene).toBeUndefined();
   });
 
+  it("accepts an influence proposal for social requests", () => {
+    const turn = TurnSchema.parse({
+      narration: "Aelin bittet Brok um Auskunft.",
+      influence: {
+        npcId: "brok",
+        interaction: "per",
+        feasibility: "hesitant",
+        risk: "minor",
+        reason: "Bitte um eine kleine Auskunft",
+      },
+    });
+
+    expect(turn.influence).toMatchObject({ npcId: "brok", interaction: "per", risk: "minor" });
+  });
+
+  it("rejects influence proposals with unknown interaction keys", () => {
+    const result = TurnSchema.safeParse({
+      narration: "Test",
+      influence: {
+        npcId: "brok",
+        interaction: "persuasion",
+        feasibility: "hesitant",
+        risk: "minor",
+      },
+    });
+
+    expect(result.success).toBe(false);
+  });
+
   it("accepts relationship state updates", () => {
     const turn = TurnSchema.parse({
       narration: "Brok entspannt sich.",
@@ -106,7 +135,7 @@ describe("turnJsonSchema", () => {
     const properties = schema.properties as Record<string, unknown>;
 
     expect(Object.keys(properties)).toEqual(
-      expect.arrayContaining(["narration", "dialogue", "check", "state", "scene"]),
+      expect.arrayContaining(["narration", "dialogue", "check", "influence", "state", "scene"]),
     );
     expect(JSON.stringify(schema)).toContain('"itm"');
   });

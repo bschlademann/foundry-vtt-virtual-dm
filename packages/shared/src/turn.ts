@@ -1,6 +1,7 @@
 import { z } from "zod";
 
 import { DispositionSchema, KnowledgeStateSchema } from "./domain";
+import { InfluenceProposalSchema } from "./influence";
 import {
   ABILITY_LABELS_DE,
   AbilityKeySchema,
@@ -97,6 +98,8 @@ export const TurnSchema = z.object({
   dialogue: z.array(TurnDialogueSchema).max(10).default([]),
   // Models like to emit `null` for "no check", so accept it as "absent".
   check: TurnCheckSchema.nullish(),
+  /** Proposed social-influence classification; the server recomputes it. */
+  influence: InfluenceProposalSchema.nullish(),
   state: TurnStateSchema.nullish(),
   scene: TurnSceneSchema.nullish(),
 });
