@@ -1152,9 +1152,80 @@ Exploration lässt sich fast komplett aus dem vorhandenen Check-Pfad bauen – g
 Risiko, schneller Erfolg. Kampf braucht eine echte State-Machine und neue
 Protokollnachrichten und kommt deshalb danach. Nicht beides gleichzeitig
 einführen; das LLM nie würfeln oder Foundry-Dokumente direkt vom Server mutieren
-lassen; Protokoll-Versionen nur bei tatsächlich neuen Nachrichten bumpen.
+lassen; Protokoll-Versionen nur bei tatsächlich neuen Nachrichten bumpen. Der
+Protokoll-Bump 6 sollte die Angebots-Lifecycle aus §17 mitnehmen.
 
 ### Nächster Schritt
 
 Stufe 0 und 1 zusammen umsetzen, mit Tests für Szenenwechsel, Ortsgraph und
 Suche, danach Foundry-Abnahme. Stufe 2–4 folgen erst nach dieser Hör-/Sichtprüfung.
+
+---
+
+## 17. Check-Angebote: saubere Lebensdauer statt Timeout
+
+### Ausgangslage
+
+- `checkOfferTtlMs` ist in `orchestrator.ts` hart auf 120 s und nicht über
+  `.env` konfigurierbar. Nach Ablauf verschwindet das Angebot, ohne dass der
+  Spieler es braucht: „Abbrechen" erledigt den Fall „Wurf nicht nötig/falsch"
+  bereits sauber (`checkCancelled`, kein Wurf, kein Turn).
+- `handleAction` ruft `cancelOffers()` **vor** der `@DM`-Verzweigung. Eine
+  OOC-Frage verwirft damit ein offenes Angebot – man kann den DM also nicht
+  fragen, ohne den Wurf zu verlieren.
+- Bei WebSocket-Trennung ruft `index.ts` nur `bridge.onDisconnect` (verwirft
+  laufende Würfe), nicht aber die Angebote im Orchestrator. Nach einem Reload
+  ist das Panel-`#offer` weg, der Server hält das Angebot aber weiter.
+- Das Panel blendet den Button bei `expiresAt` aus, der Server prüft
+  `expiresAt` bei der Decision. Zeitbasierte und zustandsbasierte Aufräumung
+  laufen dadurch auseinander.
+
+### Ziel
+
+Keine zeitbasierte Lebensdauer. Angebote werden nur noch durch **Ereignisse**
+beendet: Entscheidung, Abbrechen, neue Aktion, Szeneneröffnung oder Trennung.
+
+### Umsetzung
+
+1. **OOC darf nicht verwerfen:** `cancelOffers()` in `handleAction` erst nach
+   dem `dm`-Branch aufrufen. Für `@DM` also gar nicht. Allein diese Änderung
+   löst das eigentliche Problem des Spielers.
+2. **Disconnect räumt auf:** Orchestrator bekommt eine Methode
+   `cancelOffersForClient(clientId)`; `index.ts` ruft sie im
+   `hub.onDisconnect`-Handler zusätzlich zu `bridge.onDisconnect`.
+3. **Zeitfeld entfernen:** `expiresAt` aus `CheckOfferMessage` streichen, den
+   Panel-Timer und die Server-Prüfung in `handleCheckDecision` entfernen.
+   `PROTOCOL_VERSION` 5 → 6, Modul neu bauen.
+4. **Abbrechen bleibt der autoritative Weg:** `choice: "cancel"` entfernt das
+   Angebot und loggt `checkCancelled`; es wird nie gewürfelt und kein Turn
+   ausgelöst.
+
+### Zusammenhängende Regelkorrektur: Vorteil entscheidet der DM
+
+Nach 5e gewährt der DM Vorteil/Nachteil aus den Umständen; der Spieler darf sie
+geltend machen. Aktuell bietet das Panel `Normal/Vorteil/Nachteil` frei an und
+`CheckOfferMessage` hat kein Modus-Feld – der Spieler ist damit de facto der
+Adjudikator.
+
+- `TurnCheckSchema` um `rollMode` (`normal | advantage | disadvantage`)
+  ergänzen; das Modell schlägt es aus der Situation vor, der Server validiert.
+- `mode` in `CheckOfferMessage` aufnehmen; das Panel zeigt z. B.
+  „Vorteil (DM)" und bietet nur noch *Würfeln* und *Abbrechen*.
+- OOC darf den Modus nur begründen, nicht setzen: der OOC-Pfad bleibt
+  read-only (keine Würfel, kein State). Um den Modus zu ändern, wird eine neue
+  Aktion eingegeben, die einen neuen Turn und damit ein neues Angebot erzeugt.
+- Gehört zum selben Protokoll-Bump 6 wie die Lifecycle.
+
+### Verifikation
+
+- Tests: OOC-Frage lässt offenes Angebot bestehen; Disconnect räumt es auf;
+  `cancel` würfelt nicht; neue Aktion/Szeneneröffnung verwirft wie bisher.
+- `pnpm typecheck`, `pnpm test`, `pnpm build`.
+- Foundry-Abnahme: Wurf anbieten, per `@DM` nach Umständen fragen, Button
+  weiterhin klickbar; anschließend Normal/Vorteil/Abbrechen prüfen.
+
+### Reihenfolge
+
+Zuerst Schritt 1 + 2 ohne Protokolländerung (sofortiger Nutzen). Schritt 3 und
+die Vorteil-Korrektur gemeinsam mit dem für §16 Stufe 2/3 ohnehin nötigen
+Protokoll-Bump 6.
