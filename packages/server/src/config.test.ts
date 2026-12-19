@@ -16,7 +16,7 @@ describe("loadConfig", () => {
     expect(config.opencodeMode).toBe("session");
     expect(config.llmTimeoutMs).toBe(120_000);
     expect(config.ttsEngine).toBe("piper");
-    expect(config.ttsModel).toContain("de_DE-thorsten_emotional-medium.onnx");
+    expect(config.ttsModel).toContain("de_DE-kerstin-medium.onnx");
     expect(config.ttsPython).toBe("python");
     expect(config.ttsTimeoutMs).toBe(30_000);
     expect(config.ttsSentenceSilence).toBe(0.25);
@@ -35,7 +35,7 @@ describe("loadConfig", () => {
       BASE_URL: "http://127.0.0.1:11434/v1",
       LLM_API_KEY: "sk-test",
       TTS_ENGINE: "off",
-      TTS_MODEL: "C:\\voices\\thorsten.onnx",
+      TTS_MODEL: "C:\\voices\\kerstin.onnx",
       PIPER_PYTHON: "python3",
       TTS_TIMEOUT_MS: "45000",
       TTS_SENTENCE_SILENCE: "0.4",
@@ -52,7 +52,7 @@ describe("loadConfig", () => {
     expect(config.baseUrl).toBe("http://127.0.0.1:11434/v1");
     expect(config.llmApiKey).toBe("sk-test");
     expect(config.ttsEngine).toBe("off");
-    expect(config.ttsModel).toBe("C:\\voices\\thorsten.onnx");
+    expect(config.ttsModel).toBe("C:\\voices\\kerstin.onnx");
     expect(config.ttsPython).toBe("python3");
     expect(config.ttsTimeoutMs).toBe(45_000);
     expect(config.ttsSentenceSilence).toBe(0.4);
