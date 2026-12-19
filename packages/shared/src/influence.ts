@@ -38,16 +38,16 @@ export interface InfluenceResolution {
 const MATRIX: Record<Disposition, Record<InfluenceRisk, InfluenceResolution>> = {
   friendly: {
     none: { feasibility: "willing", dc: null },
-    minor: { feasibility: "hesitant", dc: 10 },
+    minor: { feasibility: "hesitant", dc: 15 },
     significant: { feasibility: "hesitant", dc: 20 },
   },
   indifferent: {
-    none: { feasibility: "hesitant", dc: 10 },
+    none: { feasibility: "hesitant", dc: 15 },
     minor: { feasibility: "hesitant", dc: 20 },
     significant: { feasibility: "unwilling", dc: null },
   },
   hostile: {
-    none: { feasibility: "hesitant", dc: 10 },
+    none: { feasibility: "hesitant", dc: 20 },
     minor: { feasibility: "unwilling", dc: null },
     significant: { feasibility: "unwilling", dc: null },
   },

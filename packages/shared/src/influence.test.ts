@@ -8,11 +8,11 @@ describe("resolveInfluence", () => {
   });
 
   it("offers a check only for hesitant requests and uses the canonical DC band", () => {
-    expect(resolveInfluence("friendly", "minor")).toEqual({ feasibility: "hesitant", dc: 10 });
+    expect(resolveInfluence("friendly", "minor")).toEqual({ feasibility: "hesitant", dc: 15 });
     expect(resolveInfluence("friendly", "significant")).toEqual({ feasibility: "hesitant", dc: 20 });
-    expect(resolveInfluence("indifferent", "none")).toEqual({ feasibility: "hesitant", dc: 10 });
+    expect(resolveInfluence("indifferent", "none")).toEqual({ feasibility: "hesitant", dc: 15 });
     expect(resolveInfluence("indifferent", "minor")).toEqual({ feasibility: "hesitant", dc: 20 });
-    expect(resolveInfluence("hostile", "none")).toEqual({ feasibility: "hesitant", dc: 10 });
+    expect(resolveInfluence("hostile", "none")).toEqual({ feasibility: "hesitant", dc: 20 });
   });
 
   it("refuses unreasonable requests without offering a forced roll", () => {

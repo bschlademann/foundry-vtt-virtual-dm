@@ -110,6 +110,46 @@ describe("acceptTurn", () => {
     expect(accepted.warnings.join(" ")).toContain("Overrode proposed influence");
   });
 
+  it("uses DC 15 for a small favour to a friendly NPC", async () => {
+    const { scene, npcs } = await tavern();
+    const brok = npcs.find((npc) => npc.id === "brok");
+    if (brok === undefined) throw new Error("Fixture has no Brok");
+    const edge = brok.relationships[0];
+    if (edge === undefined) throw new Error("Brok has no relationship");
+    edge.disposition = "friendly";
+    const turn: Turn = {
+      narration: "Aelin bittet um einen kleinen Gefallen.",
+      dialogue: [],
+      influence: { npcId: "brok", interaction: "per", feasibility: "willing", risk: "minor" },
+      check: { type: "skill", skill: "per", dc: 99, reason: "Gefallen" },
+    };
+
+    const accepted = acceptTurn(turn, scene, npcs, "pc-ActorAelin00001");
+
+    expect(accepted.influence).toMatchObject({ feasibility: "hesitant", dc: 15 });
+    expect(accepted.check).toMatchObject({ skill: "per", dc: 15 });
+  });
+
+  it("uses DC 20 even for a harmless request to a hostile NPC", async () => {
+    const { scene, npcs } = await tavern();
+    const brok = npcs.find((npc) => npc.id === "brok");
+    if (brok === undefined) throw new Error("Fixture has no Brok");
+    const edge = brok.relationships[0];
+    if (edge === undefined) throw new Error("Brok has no relationship");
+    edge.disposition = "hostile";
+    const turn: Turn = {
+      narration: "Aelin spricht Brok trotz Feindschaft an.",
+      dialogue: [],
+      influence: { npcId: "brok", interaction: "per", feasibility: "willing", risk: "none" },
+      check: { type: "skill", skill: "per", dc: 10, reason: "Harmlose Frage" },
+    };
+
+    const accepted = acceptTurn(turn, scene, npcs, "pc-ActorAelin00001");
+
+    expect(accepted.influence).toMatchObject({ feasibility: "hesitant", dc: 20 });
+    expect(accepted.check).toMatchObject({ skill: "per", dc: 20 });
+  });
+
   it("drops the check for a willing influence request", async () => {
     const { scene, npcs } = await tavern();
     const brok = npcs.find((npc) => npc.id === "brok");
