@@ -415,6 +415,32 @@ describe("createOrchestrator", () => {
     });
   });
 
+  it("announces a non-hesitant influence result without offering a check", async () => {
+    const { orchestrator, recorded, rolls } = buildOrchestrator({
+      responses: [
+        {
+          narration: "Brok weigert sich.",
+          dialogue: [],
+          influence: {
+            npcId: "brok",
+            interaction: "per",
+            feasibility: "hesitant",
+            risk: "significant",
+          },
+          check: { type: "skill", skill: "per", dc: 10, reason: "Auskunft" },
+        },
+      ],
+    });
+
+    await orchestrator.load();
+    orchestrator.handleAction("cli_1", "Ich bitte Brok um ein großes Geheimnis.");
+    await orchestrator.idle();
+
+    expect(rolls).toEqual([]);
+    expect(recorded.some((entry) => entry.message.type === "checkOffer")).toBe(false);
+    expect(notices(recorded).join(" ")).toContain("Brok lehnt die Bitte ohne Check ab.");
+  });
+
   it("refuses a second turn while the first is still running", async () => {
     const { orchestrator, recorded } = buildOrchestrator({
       responses: [{ narration: "Der DM denkt nach.", dialogue: [] }],

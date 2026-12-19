@@ -82,6 +82,68 @@ describe("acceptTurn", () => {
     expect(accepted.warnings).toEqual([]);
     expect(accepted.check).toMatchObject({ kind: "skill", skill: "per", dc: 13 });
   });
+
+  it("offers a canonical check for a hesitant influence request", async () => {
+    const { scene, npcs } = await tavern();
+    const turn: Turn = {
+      narration: "Aelin bittet Brok um eine kleine Auskunft.",
+      dialogue: [],
+      influence: {
+        npcId: "brok",
+        interaction: "per",
+        feasibility: "willing",
+        risk: "minor",
+        reason: "Auskunft ohne Folgen",
+      },
+      check: { type: "skill", skill: "itm", dc: 99, reason: "Falscher Hebel" },
+    };
+
+    const accepted = acceptTurn(turn, scene, npcs, "pc-ActorAelin00001");
+
+    expect(accepted.influence).toMatchObject({
+      npc: expect.objectContaining({ id: "brok" }),
+      feasibility: "hesitant",
+      risk: "minor",
+      dc: 20,
+    });
+    expect(accepted.check).toMatchObject({ skill: "per", dc: 20, reason: "Auskunft ohne Folgen" });
+    expect(accepted.warnings.join(" ")).toContain("Overrode proposed influence");
+  });
+
+  it("drops the check for a willing influence request", async () => {
+    const { scene, npcs } = await tavern();
+    const brok = npcs.find((npc) => npc.id === "brok");
+    if (brok === undefined) throw new Error("Fixture has no Brok");
+    const edge = brok.relationships[0];
+    if (edge === undefined) throw new Error("Brok has no relationship");
+    edge.disposition = "friendly";
+    const turn: Turn = {
+      narration: "Brok hilft ohne Zögern.",
+      dialogue: [],
+      influence: { npcId: "brok", interaction: "per", feasibility: "hesitant", risk: "none" },
+      check: { type: "skill", skill: "per", dc: 10, reason: "Auskunft" },
+    };
+
+    const accepted = acceptTurn(turn, scene, npcs, "pc-ActorAelin00001");
+
+    expect(accepted.influence).toMatchObject({ feasibility: "willing", dc: null });
+    expect(accepted.check).toBeNull();
+  });
+
+  it("drops the check for an unwilling influence request", async () => {
+    const { scene, npcs } = await tavern();
+    const turn: Turn = {
+      narration: "Brok weigert sich.",
+      dialogue: [],
+      influence: { npcId: "brok", interaction: "per", feasibility: "hesitant", risk: "significant" },
+      check: { type: "skill", skill: "per", dc: 10, reason: "Auskunft" },
+    };
+
+    const accepted = acceptTurn(turn, scene, npcs, "pc-ActorAelin00001");
+
+    expect(accepted.influence).toMatchObject({ feasibility: "unwilling", dc: null });
+    expect(accepted.check).toBeNull();
+  });
 });
 
 describe("buildTurnDeliveries", () => {
@@ -102,6 +164,7 @@ describe("buildTurnDeliveries", () => {
       narration: "Der Krug landet hart.",
       dialogue: [{ npc, text: "Hör auf zu starren." }],
       check: null,
+      influence: null,
       warnings: [],
     });
 

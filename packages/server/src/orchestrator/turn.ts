@@ -2,8 +2,12 @@ import {
   ABILITY_LABELS_DE,
   SKILL_LABELS_DE,
   clampDc,
+  resolveInfluence,
   type AbilityKey,
   type ChatDelivery,
+  type InfluenceFeasibility,
+  type InfluenceInteraction,
+  type InfluenceRisk,
   type Npc,
   type PcSheet,
   type Scene,
@@ -27,11 +31,21 @@ export interface AcceptedCheck {
   label: string;
 }
 
+/** Server-resolved social request; the model's proposal is never authoritative. */
+export interface AcceptedInfluence {
+  npc: Npc;
+  interaction: InfluenceInteraction;
+  feasibility: InfluenceFeasibility;
+  risk: InfluenceRisk;
+  dc: number | null;
+}
+
 /** A model turn after server-side validation; never trusted as-is. */
 export interface AcceptedTurn {
   narration: string;
   dialogue: AcceptedDialogue[];
   check: AcceptedCheck | null;
+  influence: AcceptedInfluence | null;
   warnings: string[];
 }
 
@@ -39,10 +53,16 @@ export interface AcceptedTurn {
  * Filter the model's proposal against the scene and the dice rules.
  *
  * Unknown NPCs are dropped instead of failing the whole turn, the DC is clamped
- * to 5–30, and the check is forced onto the imported PC. State changes are not
- * applied in M5; that is M7's job.
+ * to 5–30, and the check is forced onto the imported PC. Social requests are
+ * classified deterministically from the NPC's disposition and the risk; only
+ * `hesitant` requests produce a check offer.
  */
-export function acceptTurn(turn: Turn, scene: Scene, npcs: Npc[]): AcceptedTurn {
+export function acceptTurn(
+  turn: Turn,
+  scene: Scene,
+  npcs: Npc[],
+  pcId?: string,
+): AcceptedTurn {
   const warnings: string[] = [];
   const byId = new Map(npcs.map((npc) => [npc.id, npc]));
   const present = new Set(scene.presentNpcIds);
@@ -90,7 +110,59 @@ export function acceptTurn(turn: Turn, scene: Scene, npcs: Npc[]): AcceptedTurn 
     }
   }
 
-  return { narration: turn.narration.trim(), dialogue, check, warnings };
+  let influence: AcceptedInfluence | null = null;
+  const proposal = turn.influence;
+  if (proposal !== undefined && proposal !== null) {
+    const npc = byId.get(proposal.npcId);
+    if (npc === undefined || !present.has(proposal.npcId)) {
+      warnings.push(`Dropped influence request for NPC "${proposal.npcId}" who is not present.`);
+    } else {
+      const edge = npc.relationships.find((relationship) => relationship.toId === pcId);
+      const disposition = edge?.disposition ?? "indifferent";
+      const resolved = resolveInfluence(disposition, proposal.risk);
+      if (resolved.feasibility !== proposal.feasibility) {
+        warnings.push(
+          `Overrode proposed influence ${proposal.feasibility} with ${resolved.feasibility} ` +
+            `for ${disposition}/${proposal.risk}.`,
+        );
+      }
+      influence = {
+        npc,
+        interaction: proposal.interaction,
+        feasibility: resolved.feasibility,
+        risk: proposal.risk,
+        dc: resolved.dc,
+      };
+
+      if (resolved.feasibility !== "hesitant") {
+        if (check !== null) {
+          warnings.push(`Dropped check for ${resolved.feasibility} influence request.`);
+        }
+        check = null;
+      } else {
+        const label = SKILL_LABELS_DE[proposal.interaction];
+        const proposedReason = proposal.reason?.trim() ?? "";
+        const checkReason = turn.check?.reason.trim() ?? "";
+        const reason = proposedReason || checkReason || `${label} gegen SG ${resolved.dc}`;
+        if (turn.check?.skill !== proposal.interaction) {
+          warnings.push(`Set influence skill to ${proposal.interaction}.`);
+        }
+        if (turn.check?.dc !== resolved.dc) {
+          warnings.push(`Set influence DC to ${resolved.dc}.`);
+        }
+        check = {
+          kind: "skill",
+          skill: proposal.interaction,
+          ability: null,
+          dc: resolved.dc as number,
+          label,
+          reason,
+        };
+      }
+    }
+  }
+
+  return { narration: turn.narration.trim(), dialogue, check, influence, warnings };
 }
 
 /** Narration first, then NPC dialogue, with an explicit speaker for each line. */

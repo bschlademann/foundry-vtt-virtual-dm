@@ -542,9 +542,17 @@ export function createOrchestrator(options: OrchestratorOptions): Orchestrator {
       logger.warn(`Invalid model answer: ${error}`);
     }
 
-    const accepted = acceptTurn(generation.turn, scene, npcs);
+    const accepted = acceptTurn(generation.turn, scene, npcs, pcId);
     for (const warning of accepted.warnings) {
       logger.warn(warning);
+    }
+    if (accepted.influence !== null && accepted.influence.feasibility !== "hesitant") {
+      notice(
+        accepted.influence.feasibility === "willing"
+          ? `${accepted.influence.npc.name} hilft ohne Check.`
+          : `${accepted.influence.npc.name} lehnt die Bitte ohne Check ab.`,
+        clientId,
+      );
     }
     const stateResult = applyTurnState(generation.turn.state, {
       npcs,
@@ -773,7 +781,7 @@ export function createOrchestrator(options: OrchestratorOptions): Orchestrator {
       return;
     }
 
-    const accepted = acceptTurn(generation.aftermath, scene, npcs);
+    const accepted = acceptTurn(generation.aftermath, scene, npcs, pcId);
     postDeliveries(buildTurnDeliveries(accepted));
 
     const aftermathEntry: TurnHistoryEntry = {
