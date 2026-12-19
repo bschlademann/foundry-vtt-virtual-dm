@@ -82,11 +82,13 @@ function buildOrchestrator(options: {
   pc?: ImportedPc | null;
   adventure?: string | null;
   rolls?: RollRequest[];
+  history?: unknown;
 }) {
   const adapter = createMockAdapter({ responses: options.responses });
   const { transport, recorded } = createTransport();
   const rolls = options.rolls ?? [];
   const logs: Record<string, unknown>[] = [];
+  const savedHistory: unknown[][] = [];
 
   const orchestrator = createOrchestrator({
     adapter,
@@ -115,10 +117,16 @@ function buildOrchestrator(options: {
       logs.push(entry);
       return Promise.resolve();
     },
+    readHistory: () =>
+      options.history === undefined ? Promise.resolve([]) : Promise.resolve(options.history),
+    saveHistory: (entries) => {
+      savedHistory.push(entries);
+      return Promise.resolve();
+    },
     logger: silentLogger,
   });
 
-  return { orchestrator, adapter, recorded, rolls, logs };
+  return { orchestrator, adapter, recorded, rolls, logs, savedHistory };
 }
 
 describe("createOrchestrator", () => {
@@ -375,6 +383,36 @@ describe("createOrchestrator", () => {
     expect(secondBriefing).toContain("Recent turns");
     expect(secondBriefing).toContain("Die Tür fällt ins Schloss.");
     expect(secondBriefing).toContain("Ich gehe zum Tresen.");
+  });
+
+  it("loads persisted public history and appends new turns to it", async () => {
+    const { orchestrator, adapter, savedHistory } = buildOrchestrator({
+      responses: [
+        { narration: "Brok grunzt.", dialogue: [] },
+        { narration: "Mara hebt den Kopf.", dialogue: [] },
+      ],
+      history: [
+        {
+          kind: "action",
+          action: "Ich fragte nach der Karawane.",
+          narration: "Brok schwieg.",
+          dialogue: [],
+          outcome: null,
+        },
+      ],
+    });
+
+    await orchestrator.load();
+    orchestrator.handleAction("cli_1", "Ich warte.");
+    await orchestrator.idle();
+
+    const firstPrompt = adapter.calls[0]?.messages[0]?.content ?? "";
+    expect(firstPrompt).toContain("Brok schwieg.");
+    expect(savedHistory).toHaveLength(1);
+    expect(savedHistory[0]?.at(-1)).toMatchObject({
+      action: "Ich warte.",
+      narration: "Brok grunzt.",
+    });
   });
 
   it("refuses a second turn while the first is still running", async () => {

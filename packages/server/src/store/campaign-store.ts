@@ -107,6 +107,10 @@ export interface CampaignStore {
   readAdventure(): Promise<string | null>;
   saveAdventure(markdown: string): Promise<void>;
 
+  /** Compact public turn history (ring buffer). */
+  readHistory<T = unknown>(): Promise<T[]>;
+  saveHistory(entries: unknown[]): Promise<void>;
+
   /** Append one JSON line to `log/YYYY-MM-DD.jsonl`; returns the file path. */
   appendLog(entry: Record<string, unknown>): Promise<string>;
 }
@@ -127,6 +131,7 @@ export function createCampaignStore(options: CampaignStoreOptions): CampaignStor
 
   const campaignPath = join(rootDir, "campaign.json");
   const adventurePath = join(rootDir, "adventure.md");
+  const historyPath = join(rootDir, "history.json");
 
   const ensureLayout = async (): Promise<void> => {
     await Promise.all(
@@ -223,6 +228,20 @@ export function createCampaignStore(options: CampaignStoreOptions): CampaignStor
     async saveAdventure(markdown) {
       await ensureLayout();
       await writeTextAtomic(adventurePath, markdown);
+    },
+
+    async readHistory<T>() {
+      const raw = await readJson(historyPath);
+      if (raw === null) return [];
+      if (!Array.isArray(raw)) {
+        throw new StoreError("history.json must contain a JSON array.");
+      }
+      return raw as T[];
+    },
+
+    async saveHistory(entries) {
+      await ensureLayout();
+      await writeJsonAtomic(historyPath, entries);
     },
 
     async appendLog(entry) {

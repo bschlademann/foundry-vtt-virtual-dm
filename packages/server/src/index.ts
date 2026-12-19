@@ -42,6 +42,8 @@ const orchestrator = createOrchestrator({
   saveNpc: (npc) => store.saveNpc(npc),
   listNpcs: () => store.listNpcs(),
   listFacts: () => store.listFacts(),
+  readHistory: () => store.readHistory(),
+  saveHistory: (entries) => store.saveHistory(entries),
   logger,
   language: config.language,
 });

@@ -45,6 +45,7 @@ import {
 import { applyTurnState } from "./state";
 
 const HISTORY_WINDOW = 6;
+const HISTORY_PERSIST_LIMIT = 20;
 const CHAT_BATCH_SIZE = 10;
 
 export interface OrchestratorTransport {
@@ -68,6 +69,9 @@ export interface OrchestratorOptions {
   /** Load persisted NPCs/facts to overlay on the parsed adventure (M7). */
   listNpcs?(): Promise<Npc[]>;
   listFacts?(): Promise<Fact[]>;
+  /** Persist/load compact public turn history (ring buffer). */
+  readHistory?(): Promise<unknown>;
+  saveHistory?(entries: unknown[]): Promise<unknown>;
   logger?: Logger;
   language?: string;
   /** How long a player may take to choose a roll mode. */
@@ -166,6 +170,33 @@ export function createOrchestrator(options: OrchestratorOptions): Orchestrator {
       await options.appendLog(entry);
     } catch (error) {
       logger.warn("Could not append the campaign log", error);
+    }
+  };
+
+  const persistHistory = async (): Promise<void> => {
+    if (options.saveHistory === undefined) return;
+    try {
+      await options.saveHistory(history.slice(-HISTORY_PERSIST_LIMIT));
+    } catch (error) {
+      logger.warn("Could not persist public turn history", error);
+    }
+  };
+
+  const loadHistory = async (): Promise<TurnHistoryEntry[]> => {
+    if (options.readHistory === undefined) return [];
+    try {
+      const raw = await options.readHistory();
+      if (!Array.isArray(raw)) return [];
+      // Trust-but-bound: keep only well-shaped public entries.
+      const entries = raw.filter((e): e is TurnHistoryEntry => {
+        if (!e || typeof e !== "object") return false;
+        const r = e as Record<string, unknown>;
+        return typeof r.kind === "string" && typeof r.action === "string" && typeof r.narration === "string";
+      });
+      return entries.slice(-HISTORY_PERSIST_LIMIT);
+    } catch (error) {
+      logger.warn("Could not load public turn history; starting fresh", error);
+      return [];
     }
   };
 
@@ -307,12 +338,12 @@ export function createOrchestrator(options: OrchestratorOptions): Orchestrator {
       }
 
       state = { status: "ready", adventure: merged, sceneId: merged.meta.start };
-      history = [];
+      history = await loadHistory();
       historyPcId = null;
       logger.info(
         `Loaded adventure "${merged.meta.title}" ` +
           `(${merged.scenes.length} scenes, ${merged.npcs.length} NPCs, ` +
-          `${merged.facts.length} facts, ${merged.warnings.length} warnings)`,
+          `${merged.facts.length} facts, ${merged.warnings.length} warnings, ${history.length} history entries)`,
       );
     } catch (error) {
       state = {
@@ -420,10 +451,12 @@ export function createOrchestrator(options: OrchestratorOptions): Orchestrator {
     }
 
     const pcId = pcDomainId(pc.foundryActorId);
-    if (historyPcId !== pcId) {
+    // Persisted history survives restarts; only clear it when a different live
+    // PC takes over (a null id means no PC has acted since load).
+    if (historyPcId !== null && historyPcId !== pcId) {
       history = [];
-      historyPcId = pcId;
     }
+    historyPcId = pcId;
 
     const adventure = resolvePcReferences(loaded.adventure, pcId);
     const scene = adventure.scenes.find((candidate) => candidate.id === loaded.sceneId);
@@ -562,6 +595,7 @@ export function createOrchestrator(options: OrchestratorOptions): Orchestrator {
       outcome: null,
     };
     history = [...history, historyEntry].slice(-HISTORY_WINDOW);
+    await persistHistory();
 
     if (accepted.check !== null) {
       offerCheck(clientId, accepted.check, historyEntry, scene.id);
@@ -750,6 +784,7 @@ export function createOrchestrator(options: OrchestratorOptions): Orchestrator {
       outcome: null,
     };
     history = [...history, aftermathEntry].slice(-HISTORY_WINDOW);
+    await persistHistory();
 
     await appendLog({
       type: "aftermath",

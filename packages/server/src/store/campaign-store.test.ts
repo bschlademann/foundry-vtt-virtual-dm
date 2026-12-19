@@ -236,4 +236,23 @@ describe("createCampaignStore", () => {
     await store.saveAdventure("# Taverne\n");
     expect(await store.readAdventure()).toBe("# Taverne\n");
   });
+
+  it("round-trips compact public history and rejects invalid shapes", async () => {
+    const { rootDir, store } = await createStore();
+    expect(await store.readHistory()).toEqual([]);
+
+    const entries = [
+      { kind: "action", action: "Ich setze mich zu Brok.", narration: "Brok grunzt." },
+      { kind: "aftermath", action: "(aftermath)", narration: "Der Wurf gelingt.", outcome: "success" },
+    ];
+    await store.saveHistory(entries);
+    expect(await store.readHistory()).toEqual(entries);
+
+    const text = await readFile(join(rootDir, "history.json"), "utf8");
+    expect(text.endsWith("\n")).toBe(true);
+
+    await mkdir(rootDir, { recursive: true });
+    await writeFile(join(rootDir, "history.json"), JSON.stringify({ entries }), "utf8");
+    await expect(store.readHistory()).rejects.toThrow(/JSON array/);
+  });
 });
