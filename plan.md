@@ -155,18 +155,24 @@ Der Prompt bekommt nur `sheet`, nie das rohe Foundry-Objekt.
 }
 ```
 
+`ogas.attitude` beschreibt Persönlichkeit/Spielweise (OGAS), **nicht** die
+mechanische 5e-Sozialhaltung. Die soziale Haltung gegenüber dem SC steht als
+`disposition` in der Beziehung (§4.4).
+
 ### 4.4 Beziehung (gerichtet)
 
 ```json
 {
   "fromId": "brok",
   "toId": "pc-aelin",
+  "disposition": "indifferent",
   "affinity": -2,
   "kind": "rivalry",
   "label": "hält sie für eine Stadtwache",
   "notes": "Wurde von ihr vor der Wirtin bloßgestellt",
   "history": [
     {
+      "disposition": "indifferent",
       "delta": -2,
       "reason": "Vor der Wirtin gedemütigt",
       "at": "2026-12-10T19:12:00Z"
@@ -177,13 +183,27 @@ Der Prompt bekommt nur `sheet`, nie das rohe Foundry-Objekt.
 
 Regeln:
 
-- **Affinität:** −10 … +10, Default 0.
-- **Beziehungstyp:** getrennt von der Affinität.
+- **Disposition (primär, 5e):** soziale Haltung des NPC zum SC. Erlaubte Werte:
+  `friendly`, `indifferent`, `hostile`. Default `indifferent`.
+  - `friendly`: will helfen/Erfolg des SC; kleine Risiken/Opfer oft ohne Check,
+    größere brauchen einen passenden Influence-Check.
+  - `indifferent`: kein Grund zu helfen oder zu schaden; Hilfe hängt von Bitte,
+    Risiko und überzeugender Interaktion ab.
+  - `hostile`: arbeitet gegen den SC oder verweigert Hilfe; manche Bitten sind
+    bis zu einem Haltungswechsel unmöglich (kein sinnvoller Influence-Check).
+- **Affinität (sekundär):** −10 … +10, Default 0. Langsamer Verlaufswert über
+  mehrere Interaktionen/starke Momente; kann einen Dispositionswechsel begründen,
+  ersetzt ihn aber nicht. (Nicht bei jeder kleinen Interaktion „zählen“.)
+- **Beziehungstyp:** getrennt von Disposition/Affinität.
   - `kind`: `kinship`, `employment`, `debt`, `rivalry`, `romance`, `other`
   - `label`: freier Text, z. B. „Vater", „Arbeitgeber", „schuldet Geld"
 - **Gerichtet:** Brok → Aelin ist nicht dasselbe wie Aelin → Brok.
 - Für gegenseitige Beziehungen werden zwei Kanten angelegt.
-- `history` dient der Nachvollziehbarkeit von Änderungen.
+- **Aktualisierung:** Wird ein Missverständnis geklärt oder die Haltung ändert
+  sich, aktualisiert der Server `disposition` und bei Bedarf `label`/`notes`
+  kontrolliert und schreibt einen `history`-Eintrag (`reason`, `at`, ggf. Delta/
+  Disposition). Veraltete Labels (z. B. „hält SC für Stadtwache“) dürfen nicht
+  als aktueller Stand im Prompt verbleiben.
 - Jeder NPC hat eine Liste der Personen, die er kennt – die „Liste mit NPCs, die sie kennen".
 
 ### 4.5 Fakten und Wissen
@@ -279,6 +299,18 @@ So können NPCs irren oder lügen, ohne die objektive Wahrheit zu verlieren.
 - `check` ist optional.
 - `state` ist optional, aber strikt validiert.
 - IDs müssen auf bekannte Entitäten verweisen.
+
+**Erweiterung für M7 (Influence/Beziehung, noch zu schema-spezifizieren):**
+
+- `state.affinity[]` bleibt für kleine, nachvollziehbare Affinitätsdeltas.
+- Zusätzlich kann das Modell kontrollierte Beziehungsupdates vorschlagen (z. B.
+  `disposition`, `label`, `notes`, `reason`), damit geklärte Missverständnisse
+  nicht als veraltetes Label im NPC-State hängen bleiben.
+- Für Influence-Checks kann das Modell die Interaktion strukturiert einordnen
+  (z. B. `interaction`: persuasion/deception/intimidation/performance/animal_handling,
+  `feasibility`: willing/hesitant/unwilling, `risk`: none/minor/significant).
+  Der Server validiert und setzt daraus deterministisch die Konsequenz fest
+  (kein Check bei willing/unwilling, Check nur bei hesitant).
 
 ---
 
@@ -389,7 +421,7 @@ Der Mini-Parser nutzt `gray-matter` für Frontmatter und einen einfachen Scanner
      Verdikt als DM-Chatzeile und Panel-Eintrag.
 6. **LLM-Call #2** mit dem Wurfergebnis → nur Narration/Dialog der unmittelbaren
    Konsequenz (kein neuer Check, keine State-Änderung).
-7. Server validiert und persistiert das Ergebnis; State-Änderungen folgen in M7.
+7. Server validiert das Ergebnis, wendet erlaubte State-Änderungen an (M7) und persistiert sie atomar.
 8. Modul zeigt die Antwort im Panel und postet sie als Foundry-Chatnachricht mit korrektem Sprecher.
 
 Ohne Check: nur ein LLM-Call.
@@ -399,6 +431,13 @@ Beziehungen und Fakten aus den lokalen Kampagnendaten und nimmt nur auf, was fü
 diese Szene und diese Aktion gebraucht wird. Die Historie bleibt auf die letzten
 6–10 Turns begrenzt; ältere Ereignisse werden zusammengefasst oder als Fakten
 persistiert und später gezielt nachgeladen.
+
+Für OOC-Rückfragen und Neustarts wird ein **kompakter öffentlicher Turn-Verlauf**
+separat persistiert (nur öffentliche Felder: Aktion/Rede, DM-Narration, NPC-Dialog,
+Check-Outcome; keine Secrets, keine Wissenszustände/Goals/Stakes, keine Roh-Prompts).
+Persistenz ist ein begrenzter Ringpuffer, das Prompt-Fenster bleibt trotzdem klein
+(z. B. letzte 6 Turns pro Anfrage). Dadurch kann `@DM` nach Neustart auf jüngste
+öffentliche Aussagen Bezug nehmen, ohne den kompletten Chat mitzusenden.
 
 ### 6.1 Adressierung im Panel (`@`)
 
@@ -435,11 +474,13 @@ Eine Panel-Zeile hat genau eine Absicht. Der führende `@`-Block entscheidet sie
 im Turn antworten; andere reagieren höchstens über Narration.
 
 **OOC:** `@DM` startet keinen Turn. Der Server ruft das Modell ohne Turn-JSON
-auf (kein Wurf, keine State-/Szenenänderung, keine Turn-Historie) und antwortet
-nur im Panel (`dmAnswer`). Der Prompt enthält ausschließlich öffentlichen
-Kontext: keine `secret: true`-Fakten, keine NPC-`secrets`, keine
-Wissenszustände und keine Ziele/Stakes. Da PC-Wissen erst in M7 modelliert wird,
-formuliert die Antwort vorsichtig, was der SC wissen könnte.
+auf (kein Wurf, keine State-/Szenenänderung) und antwortet nur im Panel
+(`dmAnswer`). Der Prompt enthält ausschließlich öffentlichen Kontext: die
+Szenenbeschreibung, öffentliche NPC-Infos und die letzten öffentlichen Turns
+(Narration/Dialog/Ergebnis) als Gesprächsbezug, aber keine `secret: true`-Fakten,
+keine NPC-`secrets`, keine Wissenszustände und keine Ziele/Stakes. Da PC-Wissen
+erst in M7 modelliert wird, formuliert die Antwort vorsichtig, was der SC wissen
+könnte.
 
 **Harte Regeln:**
 
@@ -470,7 +511,72 @@ Angebot als eigenen Zustand:
   „Einschüchtern — Wurf 17 + 4 = 21 gegen SG 15: Erfolg." Bei Vorteil/Nachteil
   stehen beide d20-Augen in der Zeile.
 
-### 6.3 Folge-Erzählung nach dem Wurf (M6)
+### 6.3 Influence / soziale Interaktion (5e, M7)
+
+Soziale Einflussnahmen folgen der 5e-Logik (Attitüde + Influence-Prozedur),
+aber **deterministisch ausgewertet**: Das Modell schlägt nur vor, der Server
+setzt die Machbarkeit/DC-Regeln durch. Kein zusätzlicher LLM-Call.
+
+**1. Disposition zuerst (persistent).** Jede relevante NPC→PC-Beziehung hat eine
+`disposition` (`friendly | indifferent | hostile`, Default `indifferent`).
+`ogas.attitude` bleibt Persönlichkeit; `affinity` ist nur sekundärer
+Verlaufswert.
+
+**2. Anfrage einstufen (pro Versuch).** Vor einem Check wird die konkrete Bitte
+eingeordnet:
+
+- **willing** – passt zu Zielen/Wünschen des NPC oder kostet ihn praktisch nichts.
+  Kein Check; der NPC erfüllt die Bitte narrativ.
+- **unwilling** – abstoßend, gegen Interessen/Alignment, oder unter der aktuellen
+  Disposition nicht zumutbar. Kein Check; die Bitte scheitert narrativ (kein
+  erzwungener Wurf).
+- **hesitant** – möglich, aber unsicher. Genau hier ist ein Influence-Check
+  zulässig.
+
+**3. Risiko/Opfer bewerten (aus NPC-Sicht).** Das Modell schlägt `risk` vor; der
+Server nutzt die Stufe für Machbarkeit/DC:
+
+- `none` – kein nennbarer Nachteil (Auskunft ohne Folgen, kleine Höflichkeit).
+- `minor` – begrenzter Nachteil (kleine Kosten/Peinlichkeit/Regelbeugung, wenig
+  Risiko, nicht-kritische Info).
+- `significant` – ernste Konsequenz (Gefahr, großer Verlust, Verrat,
+  Existenz/Ruf/Freiheit/Beziehung, echtes Geheimnis). Geheimnisse sind mindestens
+  `minor`, oft `significant` und unterliegen zusätzlich der Geheimnisregel.
+
+**4. Machbarkeit/DC (kanonische MVP-Matrix).**
+
+| Disposition | none (kein Risiko/Opfer) | minor (kleines Risiko/Opfer) | significant (großes Risiko/Opfer) |
+|---|---|---|---|
+| friendly | willing/kein Check | hesitant, DC 10 | hesitant, DC 20 |
+| indifferent | hesitant, DC 10 | hesitant, DC 20 | unwilling (bis Haltungswechsel) |
+| hostile | hesitant, DC 10 (keine Hilfe, kein Schaden) | unwilling (bis Haltungswechsel) | unwilling (bis Haltungswechsel) |
+
+- DCs sind Bänder (10/20), serverseitig auf 5–30 geklemmt. Wenn später
+  NPC-Statblocks genutzt werden, kann die Regel auf `max(Band, 15 bzw. INT)`
+  erweitert werden; MVP bleibt bei der Matrix.
+- Bei „so ill-disposed“, dass keine Bitte dieser Art realistisch ist: `unwilling`,
+  erster Versuch scheitert automatisch, kein Folge-Check ohne echten
+  Haltungswechsel/Kontextwechsel.
+
+**5. Check-Art / Vorteil-Nachteil.**
+
+- Interaktion bestimmt den Skill: Deception, Intimidation, Performance,
+  Persuasion; Animal Handling nur für Beast/Monstrosity.
+- Passt die Ansprache besonders gut/schlecht zur Situation oder Disposition,
+  kann das Modell Vorteil/Nachteil empfehlen (Spieler wählt im bestehenden
+  Check-Angebot). Eine besonders passende/störende Interaktion kann auch eine
+  *temporäre oder dauerhafte* Dispositionsänderung als State-Änderung vorschlagen;
+  der Server validiert/persistiert sie.
+- Bei Fehlschlag kein sofortiger gleicher Hebel: narrativer Cooldown („jetzt nicht
+  so“), kein Echtzeit-24h-Timer im MVP.
+
+**6. Grenzen.**
+
+- Keine Interaktions-Zählmechanik, kein DC-Stacking, kein Pflicht-Opposed-Roll.
+- Keine neuen Fakten/Schuldenrichtungen erfinden; Aussagen müssen zu Fakten,
+  Wissen und Beziehung passen.
+
+### 6.4 Folge-Erzählung nach dem Wurf (M6)
 
 Der Wurf beendet den Turn nicht. Direkt nach der deterministischen Auswertung
 startet ein zweiter, engerer Modell-Call:
@@ -608,7 +714,8 @@ und liefert:
    dürfen sprechen).
 5. **Zweiter Call:** Wurfergebnis und Erfolg/Misserfolg.
 6. **OOC-Call:** eigener Plain-Text-Prompt mit ausschließlich öffentlichem
-   Kontext (keine Geheimnisse, keine Wissenszustände, keine Turn-Historie).
+   Kontext (keine Geheimnisse, keine Wissenszustände), aber mit den letzten
+   öffentlichen Turns als Gesprächsbezug.
 
 Sprachpolitik:
 
@@ -623,6 +730,9 @@ Kontextbudget:
 - NPC-Dossiers und Fakten werden bei Bedarf nachgeladen (Szenenbezug, IDs aus
   der Spieleraktion), nicht dauerhaft mitgeführt.
 - Die Historie ist ein Fenster (6–10 Turns), kein Archiv.
+- **Archiv ≠ Prompt:** Der öffentliche Turn-Verlauf darf klein/persistiert sein
+  (Ringpuffer), aber jeder LLM-Call bekommt nur das letzte Fenster. Niemals den
+  kompletten Chat/JSONL als Kontext mitsenden.
 
 ### 8.4 Sicherheit
 
@@ -638,6 +748,7 @@ Kontextbudget:
 campaigns/<slug>/
   campaign.json
   adventure.md
+  history.json          # kompakter öffentlicher Turn-Verlauf (Ringpuffer)
   npcs/<id>.json
   actors/<id>.json
   scenes/<id>.json
@@ -648,6 +759,10 @@ campaigns/<slug>/
 - Atomare Writes (Temp-Datei + Rename).
 - `schemaVersion` + Migrationen.
 - JSONL-Log für Debugging und Nachvollziehbarkeit.
+- `history.json` enthält nur öffentliche Turn-Einträge (Aktion/Rede, Narration,
+  NPC-Dialog, Outcome) in begrenzter Anzahl; beim Server-Start laden, damit OOC/
+  Turns nach Neustart Kontext haben. Keine Secrets/Wissenszustände/Goals/Stakes/
+  Roh-Prompts; Prompt erhält trotzdem nur die letzten 6–10 Turns.
 
 ---
 
@@ -729,9 +844,9 @@ BASE_URL=http://127.0.0.1:11434/v1
 
 1. PC aus Foundry importieren; Name, Level, HP, AC und wichtige Skills sind korrekt.
 2. Szene starten; DM beschreibt die Taverne auf Deutsch, englische Regelbegriffe sind erlaubt.
-3. Mit allen drei NPCs sprechen; jeder bleibt in seiner OGAS-Persona und bezieht sich auf seine Beziehung zum SC.
-4. Ein sozialer Check wird als Angebot mit Würfelwahl gezeigt und nach der Wahl **in Foundry** gewürfelt; Augen, Modifikator, Total und Verdikt stehen sofort im Chat, danach erzählt der DM die unmittelbare Konsequenz.
-5. Affinität ändert sich nachvollziehbar und **überlebt einen Server-Neustart**.
+3. Mit allen drei NPCs sprechen; jeder bleibt in seiner OGAS-Persona und bezieht sich auf seine Beziehung/Disposition zum SC.
+4. Ein sozialer Influence-Check wird vor dem Wurf korrekt eingeordnet (willing/hesitant/unwilling, Risiko aus NPC-Sicht); nur bei `hesitant` erscheint ein Check-Angebot. Nach der Wahl wird **in Foundry** gewürfelt; Augen, Modifikator, Total und Verdikt stehen sofort im Chat, danach erzählt der DM die unmittelbare Konsequenz.
+5. Disposition/Affinität ändert sich nachvollziehbar und **überlebt einen Server-Neustart**; geklärte Beziehungsdetails (z. B. ein widerlegtes „Stadtwache“-Label) bleiben nicht veraltet im NPC-State/Prompt hängen.
 6. Ein Geheimnis wird nur unter definierten Bedingungen preisgegeben, sonst zurückgehalten.
 7. Der DM würfelt nie selbst und erfindet keine Ergebnisse.
 8. Der Foundry-Chat zeigt Narration/NPCs mit korrektem Sprecher und Bild.
@@ -751,7 +866,7 @@ BASE_URL=http://127.0.0.1:11434/v1
 | M5.5 | Adressierung: `@`-Dropdown, Rede, OOC | `@Name`, mehrere Ziele und `@DM` funktionieren im Panel |
 | M5.6 | Check-Angebot, Wurfdetails, Sprecherfarben, TTS | Checks starten erst per Button, Ergebnis ist im Chat ablesbar |
 | M6 | Two-Pass nach Checks: Folge-Erzählung mit finalem Wurfergebnis | Erfolg/Misserfolg erzeugt unterschiedliche Konsequenz, kein zweiter Check im Folge-Call |
-| M7 | NPC-State, Beziehungen, Wissen, Persistenz | Broks Haltung ändert sich und bleibt |
+| M7 | NPC-State, Beziehungen, Wissen, Persistenz | Affinität/Wissenszustand ändern sich nachvollziehbar und überleben einen Neustart; veraltete Beziehungslabels/-notizen werden bei geklärten Missverständnissen aktualisiert (mit History) und nicht weiter als aktueller Stand in den Prompt gegeben |
 | M8 | Taverne-Abnahme + Doku | alle 8 Kriterien erfüllt |
 
 M2 und M3 sind die größten technischen Risiken und laufen bewusst früh, teilweise parallel.
