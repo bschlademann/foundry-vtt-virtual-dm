@@ -538,6 +538,7 @@ export function createOrchestrator(options: OrchestratorOptions): Orchestrator {
         sceneId: scene.id,
         affinity: stateResult.applied.affinity,
         knowledge: stateResult.applied.knowledge,
+        relationships: stateResult.applied.relationships,
         npcIds: stateResult.changedNpcIds,
       });
     }

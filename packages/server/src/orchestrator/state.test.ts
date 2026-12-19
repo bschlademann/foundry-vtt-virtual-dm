@@ -17,7 +17,7 @@ function makeNpc(overrides: Partial<Npc> = {}): Npc {
     present: true,
     knowledge: [],
     relationships: [
-      { fromId: "brok", toId: "pc-aelin", affinity: -2, kind: "rivalry", label: "", notes: "", history: [] },
+      { fromId: "brok", toId: "pc-aelin", disposition: "indifferent", affinity: -2, kind: "rivalry", label: "hält SC für Stadtwache", notes: "", history: [] },
     ],
     ...overrides,
   };
@@ -43,7 +43,7 @@ describe("applyTurnState", () => {
   it("applies affinity delta and clamps to range", () => {
     const npc = makeNpc();
     const result = applyTurnState(
-      { affinity: [{ fromId: "brok", toId: "pc-aelin", delta: -2, reason: "bedroht" }], knowledge: [] },
+      { affinity: [{ fromId: "brok", toId: "pc-aelin", delta: -2, reason: "bedroht" }], knowledge: [], relationships: [] },
       { npcs: [npc], facts, pcId: "pc-aelin", scene },
     );
     expect(npc.relationships[0]!.affinity).toBe(-4);
@@ -54,11 +54,11 @@ describe("applyTurnState", () => {
   it("clamps affinity at bounds and warns on no-op", () => {
     const npc = makeNpc({
       relationships: [
-        { fromId: "brok", toId: "pc-aelin", affinity: -10, kind: "rivalry", label: "", notes: "", history: [] },
+        { fromId: "brok", toId: "pc-aelin", disposition: "indifferent", affinity: -10, kind: "rivalry", label: "", notes: "", history: [] },
       ],
     });
     const result = applyTurnState(
-      { affinity: [{ fromId: "brok", toId: "pc-aelin", delta: -2 }], knowledge: [] },
+      { affinity: [{ fromId: "brok", toId: "pc-aelin", delta: -2 }], knowledge: [], relationships: [] },
       { npcs: [npc], facts, pcId: "pc-aelin", scene },
     );
     expect(npc.relationships[0]!.affinity).toBe(-10);
@@ -77,6 +77,7 @@ describe("applyTurnState", () => {
         knowledge: [
           { npcId: "brok", factId: "nope", state: "knows" },
         ],
+        relationships: [],
       },
       { npcs: [npc], facts, pcId: "pc-aelin", scene },
     );
@@ -87,12 +88,30 @@ describe("applyTurnState", () => {
     expect(result.warnings.length).toBe(3);
   });
 
+  it("updates relationship disposition/label when clarified", () => {
+    const npc = makeNpc();
+    const result = applyTurnState(
+      {
+        affinity: [],
+        knowledge: [],
+        relationships: [
+          { fromId: "brok", toId: "pc-aelin", disposition: "friendly", label: "akzeptiert den SC", reason: "Missverständnis geklärt" },
+        ],
+      },
+      { npcs: [npc], facts, pcId: "pc-aelin", scene },
+    );
+    expect(npc.relationships[0]!.disposition).toBe("friendly");
+    expect(npc.relationships[0]!.label).toBe("akzeptiert den SC");
+    expect(result.applied.relationships).toHaveLength(1);
+    expect(npc.relationships[0]!.history.length).toBeGreaterThan(0);
+  });
+
   it("updates and adds knowledge", () => {
     const npc = makeNpc({
       knowledge: [{ npcId: "brok", factId: "karawane-ziel", state: "suspects" }],
     });
     const result = applyTurnState(
-      { affinity: [], knowledge: [{ npcId: "brok", factId: "karawane-ziel", state: "knows" }] },
+      { affinity: [], knowledge: [{ npcId: "brok", factId: "karawane-ziel", state: "knows" }], relationships: [] },
       { npcs: [npc], facts, pcId: "pc-aelin", scene },
     );
     expect(npc.knowledge[0]!.state).toBe("knows");
@@ -102,7 +121,7 @@ describe("applyTurnState", () => {
   it("caps delta per turn to +/-3", () => {
     const npc = makeNpc();
     const result = applyTurnState(
-      { affinity: [{ fromId: "brok", toId: "pc-aelin", delta: 9 }], knowledge: [] },
+      { affinity: [{ fromId: "brok", toId: "pc-aelin", delta: 9 }], knowledge: [], relationships: [] },
       { npcs: [npc], facts, pcId: "pc-aelin", scene },
     );
     expect(npc.relationships[0]!.affinity).toBe(1); // -2 + 3

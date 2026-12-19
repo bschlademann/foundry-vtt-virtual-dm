@@ -62,6 +62,7 @@ const brok: Npc = {
     {
       fromId: "brok",
       toId: "pc",
+      disposition: "indifferent",
       affinity: -2,
       kind: "rivalry",
       label: "hält den SC für eine Stadtwache",

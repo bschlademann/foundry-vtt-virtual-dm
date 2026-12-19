@@ -370,12 +370,15 @@ function describeNpc(npc: Npc, pcName: string, pcId: string, facts: Fact[]): str
 
   const edge = npc.relationships.find((relationship) => relationship.toId === pcId);
   if (edge === undefined) {
-    lines.push(`Relationship to ${pcName}: affinity 0, no established relationship`);
+    lines.push(`Disposition to ${pcName}: indifferent; affinity 0, no established relationship`);
   } else {
     const label = edge.label.length > 0 ? ` — ${edge.label}` : "";
     lines.push(
-      `Relationship to ${pcName} (${pcId}): affinity ${signed(edge.affinity)} (${edge.kind})${label}`,
+      `Disposition to ${pcName} (${pcId}): ${edge.disposition}; affinity ${signed(edge.affinity)} (${edge.kind})${label}`,
     );
+    if (edge.notes.length > 0) {
+      lines.push(`Relationship notes: ${edge.notes}`);
+    }
   }
 
   if (npc.knowledge.length > 0) {

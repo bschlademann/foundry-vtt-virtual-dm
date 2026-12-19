@@ -482,6 +482,7 @@ function parseNpcSection(
     relationships: yaml.relationships.map((edge) => ({
       fromId: yaml.id,
       toId: edge.to,
+      disposition: "indifferent",
       affinity: edge.affinity,
       kind: edge.kind,
       label: edge.label,

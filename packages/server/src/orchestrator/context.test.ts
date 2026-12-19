@@ -70,8 +70,8 @@ describe("buildTurnBriefing", () => {
 
     expect(briefing).toContain("Der Flüsterwald");
     expect(briefing).toContain("## Brok (id: brok)");
-    expect(briefing).toContain(`Relationship to Aelin (${PC_ID}): affinity -2 (rivalry)`);
-    expect(briefing).toContain(`Relationship to Aelin (${PC_ID}): affinity +1 (other)`);
+    expect(briefing).toContain(`Disposition to Aelin (${PC_ID}): indifferent; affinity -2 (rivalry)`);
+    expect(briefing).toContain(`Disposition to Aelin (${PC_ID}): indifferent; affinity +1 (other)`);
     expect(briefing).toContain("karawane-ziel [secret]: knows");
     expect(briefing).toContain("DM-only secrets");
     expect(briefing).toContain("Hat die Karawane verraten.");

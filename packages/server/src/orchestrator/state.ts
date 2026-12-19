@@ -6,6 +6,7 @@ import {
   type Fact,
   type KnowledgeChange,
   type Npc,
+  type RelationshipChange,
   type Scene,
   type TurnState,
 } from "@virtual-dm/shared";
@@ -13,6 +14,7 @@ import {
 export interface AppliedState {
   affinity: AffinityChange[];
   knowledge: KnowledgeChange[];
+  relationships: RelationshipChange[];
 }
 
 export interface ApplyStateResult {
@@ -48,7 +50,7 @@ export function applyTurnState(
 ): ApplyStateResult {
   const result: ApplyStateResult = {
     changedNpcIds: [],
-    applied: { affinity: [], knowledge: [] },
+    applied: { affinity: [], knowledge: [], relationships: [] },
     warnings: [],
   };
   if (proposed == null) {
@@ -78,8 +80,63 @@ export function applyTurnState(
     }
   }
 
+  for (const change of proposed.relationships ?? []) {
+    const applied = applyRelationshipChange(change, context, index, result.warnings);
+    if (applied) {
+      result.applied.relationships.push(applied);
+      changed.add(change.fromId);
+    }
+  }
+
   result.changedNpcIds = [...changed];
   return result;
+}
+
+function ensurePcRelationship(
+  npc: Npc,
+  pcId: string,
+): Npc["relationships"][number] {
+  let edge = npc.relationships.find((rel) => rel.fromId === npc.id && rel.toId === pcId);
+  if (!edge) {
+    edge = {
+      fromId: npc.id,
+      toId: pcId,
+      disposition: "indifferent",
+      affinity: 0,
+      kind: "other",
+      label: "",
+      notes: "",
+      history: [],
+    };
+    npc.relationships.push(edge);
+  }
+  return edge;
+}
+
+function resolvePcTarget(
+  change: { fromId: string; toId: string },
+  context: ApplyStateContext,
+  index: NpcIndex,
+  warnings: string[],
+  label: string,
+): Npc | null {
+  const from = index.byId.get(change.fromId);
+  if (!from || !index.presentIds.has(change.fromId)) {
+    warnings.push(`Dropped ${label}: unknown/absent NPC "${change.fromId}".`);
+    return null;
+  }
+  const toId = change.toId === "pc" ? context.pcId : change.toId;
+  if (toId !== context.pcId) {
+    if (index.byId.has(toId) || toId.startsWith("pc-")) {
+      warnings.push(
+        `Dropped ${label}: only NPC->active PC is supported ("${change.fromId}" -> "${change.toId}").`,
+      );
+    } else {
+      warnings.push(`Dropped ${label}: unknown target "${change.toId}".`);
+    }
+    return null;
+  }
+  return from;
 }
 
 function applyAffinityChange(
@@ -88,24 +145,8 @@ function applyAffinityChange(
   index: NpcIndex,
   warnings: string[],
 ): AffinityChange | null {
-  const from = index.byId.get(change.fromId);
-  if (!from || !index.presentIds.has(change.fromId)) {
-    warnings.push(`Dropped affinity change: unknown/absent NPC "${change.fromId}".`);
-    return null;
-  }
-
-  const toId = change.toId === "pc" ? context.pcId : change.toId;
-  if (toId !== context.pcId) {
-    // MVP only tracks NPC->PC affinity; other edges are ignored safely.
-    if (index.byId.has(toId) || toId.startsWith("pc-")) {
-      warnings.push(
-        `Dropped affinity change: only NPC->active PC affinity is supported ("${change.fromId}" -> "${change.toId}").`,
-      );
-    } else {
-      warnings.push(`Dropped affinity change: unknown target "${change.toId}".`);
-    }
-    return null;
-  }
+  const from = resolvePcTarget(change, context, index, warnings, "affinity change");
+  if (!from) return null;
 
   if (!Number.isFinite(change.delta) || !Number.isInteger(change.delta)) {
     warnings.push(`Dropped affinity change: delta must be an integer.`);
@@ -120,21 +161,7 @@ function applyAffinityChange(
     return null;
   }
 
-  const edge = from.relationships.find((rel) => rel.fromId === from.id && rel.toId === context.pcId);
-  if (!edge) {
-    // No relationship edge exists; create a neutral one so state can evolve.
-    from.relationships.push({
-      fromId: from.id,
-      toId: context.pcId,
-      affinity: clampAffinity(delta),
-      kind: "other",
-      label: "",
-      notes: "",
-      history: [],
-    });
-    return { ...change, delta, toId: context.pcId };
-  }
-
+  const edge = ensurePcRelationship(from, context.pcId);
   const before = edge.affinity;
   const after = clampAffinity(before + delta);
   if (after === before) {
@@ -144,6 +171,7 @@ function applyAffinityChange(
     return null;
   }
   edge.affinity = after;
+  edge.history.push({ delta: after - before, reason: change.reason ?? "", at: new Date().toISOString() });
   return { ...change, delta: after - before, toId: context.pcId };
 }
 
@@ -182,4 +210,50 @@ function applyKnowledgeChange(
     state: change.state,
   });
   return change;
+}
+
+function applyRelationshipChange(
+  change: RelationshipChange,
+  context: ApplyStateContext,
+  index: NpcIndex,
+  warnings: string[],
+): RelationshipChange | null {
+  const from = resolvePcTarget(change, context, index, warnings, "relationship change");
+  if (!from) return null;
+
+  const edge = ensurePcRelationship(from, context.pcId);
+  let changed = false;
+  const applied: RelationshipChange = { fromId: from.id, toId: context.pcId };
+
+  if (change.disposition !== undefined && change.disposition !== edge.disposition) {
+    edge.disposition = change.disposition;
+    applied.disposition = change.disposition;
+    changed = true;
+  }
+  if (typeof change.label === "string") {
+    const label = change.label.trim().slice(0, 200);
+    if (label !== edge.label) {
+      edge.label = label;
+      applied.label = label;
+      changed = true;
+    }
+  }
+  if (typeof change.notes === "string") {
+    const notes = change.notes.trim().slice(0, 2000);
+    if (notes !== edge.notes) {
+      edge.notes = notes;
+      applied.notes = notes;
+      changed = true;
+    }
+  }
+  if (!changed) return null;
+
+  const reason = (change.reason ?? "").trim().slice(0, 200);
+  if (reason) applied.reason = reason;
+  edge.history.push({
+    disposition: edge.disposition,
+    reason,
+    at: new Date().toISOString(),
+  });
+  return applied;
 }
