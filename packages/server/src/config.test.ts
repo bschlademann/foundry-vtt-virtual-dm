@@ -19,6 +19,9 @@ describe("loadConfig", () => {
     expect(config.ttsModel).toContain("de_DE-thorsten_emotional-medium.onnx");
     expect(config.ttsPython).toBe("python");
     expect(config.ttsTimeoutMs).toBe(30_000);
+    expect(config.ttsSentenceSilence).toBe(0.25);
+    expect(config.ttsLengthScale).toBe(1);
+    expect(config.ttsMaxChars).toBe(1_500);
   });
 
   it("reads explicit values", () => {
@@ -35,6 +38,9 @@ describe("loadConfig", () => {
       TTS_MODEL: "C:\\voices\\thorsten.onnx",
       PIPER_PYTHON: "python3",
       TTS_TIMEOUT_MS: "45000",
+      TTS_SENTENCE_SILENCE: "0.4",
+      TTS_LENGTH_SCALE: "1.1",
+      TTS_MAX_CHARS: "2000",
     });
 
     expect(config.port).toBe(9000);
@@ -49,6 +55,9 @@ describe("loadConfig", () => {
     expect(config.ttsModel).toBe("C:\\voices\\thorsten.onnx");
     expect(config.ttsPython).toBe("python3");
     expect(config.ttsTimeoutMs).toBe(45_000);
+    expect(config.ttsSentenceSilence).toBe(0.4);
+    expect(config.ttsLengthScale).toBe(1.1);
+    expect(config.ttsMaxChars).toBe(2_000);
   });
 
   it("reads OpenCode server settings and a custom timeout", () => {
@@ -96,6 +105,15 @@ describe("loadConfig", () => {
 
   it("rejects an invalid TTS timeout", () => {
     expect(() => loadConfig({ TTS_TIMEOUT_MS: "10" })).toThrow(/Invalid TTS_TIMEOUT_MS/);
+  });
+
+  it("rejects out-of-range Piper prosody values", () => {
+    expect(() => loadConfig({ TTS_SENTENCE_SILENCE: "2" })).toThrow(/Invalid TTS_SENTENCE_SILENCE/);
+    expect(() => loadConfig({ TTS_SENTENCE_SILENCE: "nope" })).toThrow(
+      /Invalid TTS_SENTENCE_SILENCE/,
+    );
+    expect(() => loadConfig({ TTS_LENGTH_SCALE: "0.5" })).toThrow(/Invalid TTS_LENGTH_SCALE/);
+    expect(() => loadConfig({ TTS_MAX_CHARS: "100" })).toThrow(/Invalid TTS_MAX_CHARS/);
   });
 
   it("rejects an out-of-range port", () => {

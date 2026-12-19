@@ -69,6 +69,26 @@ describe("createTtsRelay", () => {
     expect((audio[1] as TtsAudioMessage).speaker).toBe("Brok");
   });
 
+  it("honors a custom chunk limit", async () => {
+    const transport = fakeTransport();
+    const relay = createTtsRelay({
+      transport,
+      synthesizer: fakeSynthesizer(),
+      maxChars: 30,
+    });
+
+    relay.queue("client-1", {
+      type: "dmAnswer",
+      text: "Erster Satz. Zweiter Satz! Dritter Satz?",
+    });
+    await relay.idle();
+
+    expect(transport.sent.length).toBeGreaterThan(1);
+    for (const { message } of transport.sent) {
+      expect(spoken(message).replace(/^WAV:/, "").length).toBeLessThanOrEqual(30);
+    }
+  });
+
   it("speaks out-of-character answers as the Spielleiter", async () => {
     const transport = fakeTransport();
     const relay = createTtsRelay({ transport, synthesizer: fakeSynthesizer() });

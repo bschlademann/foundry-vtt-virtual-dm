@@ -44,6 +44,11 @@ describe("splitTtsText", () => {
     expect(splitTtsText("Kurzer Satz.", 700)).toEqual(["Kurzer Satz."]);
   });
 
+  it("keeps typical narration in one chunk by default", () => {
+    const text = "Satz. ".repeat(200).trim();
+    expect(splitTtsText(text)).toEqual([text]);
+  });
+
   it("splits at sentence boundaries", () => {
     const text = "Erster Satz. Zweiter Satz! Dritter Satz? Vierter Satz.";
     const chunks = splitTtsText(text, 30);
