@@ -12,6 +12,12 @@ describe("plainTextFromChat", () => {
   it("collapses whitespace", () => {
     expect(plainTextFromChat("  Der   Weg\n ist lang.  ")).toBe("Der Weg ist lang.");
   });
+
+  it("keeps German umlauts and ß untouched", () => {
+    const text = "Für die müde Brüder im grünen Wald gab es heiße Äpfel.";
+    expect(plainTextFromChat(`<p>${text}</p>`)).toBe(text);
+    expect(splitTtsText(text)).toEqual([text]);
+  });
 });
 
 describe("emotionForSpeaker", () => {
