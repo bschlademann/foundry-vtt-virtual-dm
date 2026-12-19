@@ -208,6 +208,7 @@ describe("buildOocBriefing", () => {
       scene,
       npcs,
       pc: PC_SHEET,
+      history: [],
       question: "Wie funktioniert Vorteil?",
     });
 

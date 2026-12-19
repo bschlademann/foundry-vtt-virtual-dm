@@ -613,6 +613,7 @@ export function createOrchestrator(options: OrchestratorOptions): Orchestrator {
       scene,
       npcs,
       pc: pc?.sheet ?? null,
+      history,
       question,
     });
 
@@ -961,26 +962,72 @@ function unwrapOocAnswer(text: string): string {
     return trimmed;
   }
 
-  try {
-    const parsed = extractJsonObject(trimmed) as unknown;
-    if (typeof parsed === "string") {
-      const s = parsed.trim();
-      return s.length > 0 ? s : trimmed;
-    }
-    if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
-      const record = parsed as Record<string, unknown>;
-      for (const key of ["answer", "text", "response", "message", "content"]) {
-        const value = record[key];
-        if (typeof value === "string" && value.trim().length > 0) {
-          return value.trim();
-        }
-      }
-    }
-  } catch {
-    // Not valid JSON / not a JSON object; fall back to the original text.
+  const json = extractJsonObject(trimmed);
+  if (json === null) {
+    return trimmed;
   }
 
-  return trimmed;
+  try {
+    const value = JSON.parse(json) as unknown;
+    const answer = extractAnswerText(value);
+    return answer ?? trimmed;
+  } catch {
+    return trimmed;
+  }
+}
+
+function extractAnswerText(value: unknown): string | null {
+  if (typeof value === "string") {
+    const trimmed = value.trim();
+    return trimmed.length > 0 ? trimmed : null;
+  }
+  if (value === null || typeof value !== "object" || Array.isArray(value)) {
+    return null;
+  }
+
+  const record = value as Record<string, unknown>;
+  for (const key of ["answer", "text", "response", "message", "content"]) {
+    const candidate = record[key];
+    if (typeof candidate === "string") {
+      const trimmed = candidate.trim();
+      if (trimmed.length > 0) {
+        return trimmed;
+      }
+    }
+  }
+
+  return null;
+}
+
+function overlayPersistedState(
+  adventure: ParsedAdventure,
+  storedNpcs: Npc[],
+  storedFacts: Fact[],
+): ParsedAdventure {
+  if (storedNpcs.length === 0 && storedFacts.length === 0) {
+    return adventure;
+  }
+
+  const npcById = new Map(adventure.npcs.map((npc) => [npc.id, npc]));
+  for (const stored of storedNpcs) {
+    if (npcById.has(stored.id)) {
+      // Persisted state wins over adventure defaults (M7).
+      npcById.set(stored.id, stored);
+    }
+  }
+
+  const factById = new Map(adventure.facts.map((fact) => [fact.id, fact]));
+  for (const stored of storedFacts) {
+    if (factById.has(stored.id)) {
+      factById.set(stored.id, stored);
+    }
+  }
+
+  return {
+    ...adventure,
+    npcs: adventure.npcs.map((npc) => npcById.get(npc.id) ?? npc),
+    facts: adventure.facts.map((fact) => factById.get(fact.id) ?? fact),
+  };
 }
 
 function messageOf(error: unknown): string {

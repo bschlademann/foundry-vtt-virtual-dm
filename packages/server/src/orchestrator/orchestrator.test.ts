@@ -502,7 +502,6 @@ describe("createOrchestrator", () => {
     expect(chatMessages(recorded)).toHaveLength(0);
   });
 
-
   it("unwraps an accidental JSON OOC answer", async () => {
     const { orchestrator, recorded } = buildOrchestrator({
       responses: ['{"answer":"Vorteil bedeutet zwei d20 würfeln."}'],
@@ -518,6 +517,38 @@ describe("createOrchestrator", () => {
       text: "Vorteil bedeutet zwei d20 würfeln.",
     });
   });
+
+  it("includes recent public turns in OOC context without leaking secrets", async () => {
+    const { orchestrator, adapter, recorded } = buildOrchestrator({
+      responses: [
+        { narration: "Brok senkt die Stimme.", dialogue: [{ npcId: "brok", text: "Drei Goldstücke. Bei Mara." }] },
+        "Brok hat öffentlich gesagt, dass er Mara drei Goldstücke schuldet.",
+      ],
+    });
+
+    await orchestrator.load();
+    orchestrator.handleAction("cli_1", "wieviel schulden hast du?");
+    await orchestrator.idle();
+    orchestrator.handleAction("cli_1", "@DM Wieviel schuldet Brok Mara?");
+    await orchestrator.idle();
+
+    expect(adapter.calls).toHaveLength(2);
+    const oocPrompt = adapter.calls[1]?.messages[0]?.content ?? "";
+    expect(oocPrompt).toContain("# Recent public turns");
+    expect(oocPrompt).toContain("Drei Goldstücke. Bei Mara.");
+    expect(oocPrompt).toContain("Wieviel schuldet Brok Mara?");
+    expect(oocPrompt).not.toContain("Hat die Karawane verraten.");
+    expect(oocPrompt).not.toContain("karawane-ziel");
+    expect(oocPrompt).not.toContain("Goal:");
+    expect(oocPrompt).not.toContain("Stake:");
+
+    const answer = recorded.filter((entry) => entry.message.type === "dmAnswer").at(-1)?.message;
+    expect(answer).toMatchObject({
+      type: "dmAnswer",
+      text: "Brok hat öffentlich gesagt, dass er Mara drei Goldstücke schuldet.",
+    });
+  });
+
   it("answers OOC even without a PC or a loaded adventure", async () => {
     const { orchestrator, adapter, recorded } = buildOrchestrator({
       responses: ["Das ist eine reine Regelfrage."],

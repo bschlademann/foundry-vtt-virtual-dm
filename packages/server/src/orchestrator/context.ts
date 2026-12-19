@@ -51,6 +51,8 @@ export interface OocBriefing {
   scene: Scene | null;
   npcs: Npc[];
   pc: PcSheet | null;
+  /** Public recent turns (narration/dialogue/outcomes) for context; no secrets. */
+  history: TurnHistoryEntry[];
   question: string;
 }
 
@@ -250,10 +252,12 @@ function describeCheckMath(check: AftermathCheck): string {
  * Build the user-role message for an OOC question.
  *
  * Deliberately limited to public material: no secret facts, no NPC knowledge
- * states, no goals/stakes and no DM-only secrets.
+ * states, no goals/stakes and no DM-only secrets. It *does* include recent
+ * public turns (what was said/done at the table) so clarifying OOC questions can
+ * refer to the conversation.
  */
 export function buildOocBriefing(briefing: OocBriefing): string {
-  const { campaignTitle, scene, npcs, pc, question } = briefing;
+  const { campaignTitle, scene, npcs, pc, history, question } = briefing;
   const lines: string[] = [];
 
   if (campaignTitle !== null) {
@@ -289,6 +293,12 @@ export function buildOocBriefing(briefing: OocBriefing): string {
   if (pc !== null) {
     lines.push("# Player character");
     appendPc(lines, pc, null);
+    lines.push("");
+  }
+
+  if (history.length > 0) {
+    lines.push("# Recent public turns");
+    appendHistory(lines, history);
     lines.push("");
   }
 
