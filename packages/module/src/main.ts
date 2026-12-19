@@ -1,6 +1,7 @@
 import {
   parseComposerInput,
   resolveComposerTargets,
+  type KnownNpc,
   type RollCheckMessage,
   type RollChoice,
   type SceneNpc,
@@ -31,6 +32,7 @@ let selectedActorId = "";
 let pcLabel: string | null = null;
 let sceneTitle: string | null = null;
 let sceneNpcs: SceneNpc[] = [];
+let knownNpcs: KnownNpc[] = [];
 
 function log(line: string, speaker?: string): void {
   console.log(`${MODULE_ID} | ${line}`);
@@ -55,6 +57,7 @@ function refreshPanel(): void {
     pcLabel,
     sceneTitle,
     sceneNpcs,
+    knownNpcs,
   });
 }
 
@@ -309,6 +312,11 @@ function handleServerMessage(message: ServerMessage): void {
     case "sceneState":
       sceneTitle = message.title;
       sceneNpcs = message.presentNpcs;
+      refreshPanel();
+      return;
+
+    case "knownNpcs":
+      knownNpcs = message.npcs;
       refreshPanel();
       return;
 

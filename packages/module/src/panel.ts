@@ -5,6 +5,7 @@ import {
   listMentionLabels,
   type ActiveMention,
   type CheckOfferMessage,
+  type KnownNpc,
   type RollChoice,
   type SceneNpc,
 } from "@virtual-dm/shared";
@@ -22,6 +23,7 @@ export interface PanelView {
   pcLabel: string | null;
   sceneTitle: string | null;
   sceneNpcs: SceneNpc[];
+  knownNpcs: KnownNpc[];
 }
 
 export interface PanelHandlers {
@@ -90,6 +92,7 @@ const EMPTY_VIEW: PanelView = {
   pcLabel: null,
   sceneTitle: null,
   sceneNpcs: [],
+  knownNpcs: [],
 };
 
 const DM_OPTION: MentionOption = {
@@ -135,6 +138,9 @@ export class VirtualDmPanel extends foundry.applications.api.ApplicationV2 {
   #offerTimer: number | null = null;
   #speakerColors = new Map<string, string>();
   #colorIndex = 0;
+
+  #tab: "log" | "npcs" = "log";
+  #selectedNpcId: string | null = null;
 
   setHandlers(handlers: Partial<PanelHandlers>): void {
     this.#handlers = handlers;
@@ -244,6 +250,36 @@ export class VirtualDmPanel extends foundry.applications.api.ApplicationV2 {
         const actorId = select?.value ?? "";
         if (actorId.length > 0) {
           this.#handlers.importActor?.(actorId);
+        }
+      });
+
+    root.querySelectorAll<HTMLButtonElement>("[data-vdm-tab]").forEach((button) => {
+      button.addEventListener("click", () => {
+        const tab = button.dataset.vdmTab;
+        if (tab === "log" || tab === "npcs") {
+          this.#tab = tab;
+          if (this.rendered) {
+            void this.render();
+          }
+        }
+      });
+    });
+
+    root.querySelectorAll<HTMLButtonElement>("[data-vdm-npc]").forEach((button) => {
+      button.addEventListener("click", () => {
+        this.#selectedNpcId = button.dataset.vdmNpc ?? null;
+        if (this.rendered) {
+          void this.render();
+        }
+      });
+    });
+
+    root
+      .querySelector<HTMLButtonElement>("[data-vdm-action='journal-back']")
+      ?.addEventListener("click", () => {
+        this.#selectedNpcId = null;
+        if (this.rendered) {
+          void this.render();
         }
       });
 
@@ -523,6 +559,72 @@ export class VirtualDmPanel extends foundry.applications.api.ApplicationV2 {
     `;
   }
 
+  #buildJournalHtml(knownNpcs: KnownNpc[]): string {
+    const selected = knownNpcs.find((npc) => npc.id === this.#selectedNpcId) ?? null;
+    if (selected !== null) {
+      const aliases =
+        selected.aliases.length > 0
+          ? `<p><strong>Auch genannt:</strong> ${selected.aliases.map((alias) => escapeHtml(alias)).join(", ")}</p>`
+          : "";
+      const appearance =
+        selected.appearance.length > 0
+          ? `<p>${escapeHtml(selected.appearance)}</p>`
+          : `<p class="vdm-journal-empty">Noch nicht beschrieben.</p>`;
+      const knowledge =
+        selected.knowledge.length > 0
+          ? selected.knowledge
+              .map(
+                (entry) =>
+                  `<li>${escapeHtml(entry.text)}<small>${escapeHtml(formatSeen(entry.at, entry.sceneId))}</small></li>`,
+              )
+              .join("")
+          : `<li class="vdm-journal-empty">Noch nichts öffentlich bekannt.</li>`;
+      const quests =
+        selected.quests.length > 0
+          ? selected.quests
+              .map(
+                (quest) =>
+                  `<li>${escapeHtml(quest.title)} <small>(${escapeHtml(quest.status)})</small></li>`,
+              )
+              .join("")
+          : `<li class="vdm-journal-empty">Keine verknüpften Quests.</li>`;
+
+      return `
+        <div class="vdm-journal vdm-journal--detail">
+          <div class="vdm-journal-head">
+            <button type="button" data-vdm-action="journal-back">← Zurück</button>
+            <strong>${escapeHtml(selected.name)}</strong>
+          </div>
+          ${selected.img ? `<img class="vdm-journal-img" src="${escapeHtml(selected.img)}" alt="" />` : ""}
+          ${appearance}
+          ${aliases}
+          <p><strong>Erste Begegnung:</strong> ${escapeHtml(formatSeen(selected.firstSeenAt, selected.firstSeenScene))}</p>
+          <p><strong>Zuletzt gesehen:</strong> ${escapeHtml(formatSeen(selected.lastSeenAt, selected.lastSeenScene))}</p>
+          <p><strong>Was ich weiß:</strong></p>
+          <ul class="vdm-journal-list">${knowledge}</ul>
+          <p><strong>Quests:</strong></p>
+          <ul class="vdm-journal-list">${quests}</ul>
+        </div>
+      `;
+    }
+
+    if (knownNpcs.length === 0) {
+      return `<div class="vdm-journal vdm-journal--empty">Noch keine NPCs getroffen.</div>`;
+    }
+
+    const items = knownNpcs
+      .map(
+        (npc) =>
+          `<button type="button" class="vdm-journal-item" data-vdm-npc="${escapeHtml(npc.id)}">` +
+          `<span>${escapeHtml(npc.name)}</span>` +
+          `<small>${escapeHtml(formatSeen(npc.lastSeenAt, npc.lastSeenScene))}</small>` +
+          `</button>`,
+      )
+      .join("");
+
+    return `<div class="vdm-journal"><div class="vdm-journal-list">${items}</div></div>`;
+  }
+
   #buildHtml(): string {
     const {
       state,
@@ -534,6 +636,7 @@ export class VirtualDmPanel extends foundry.applications.api.ApplicationV2 {
       pcLabel,
       sceneTitle,
       sceneNpcs,
+      knownNpcs,
     } = this.#view;
     const active = state !== "disconnected";
     const connected = state === "connected";
@@ -610,7 +713,11 @@ export class VirtualDmPanel extends foundry.applications.api.ApplicationV2 {
           }>Wurf-Test</button>
         </div>
         ${this.#buildOfferHtml()}
-        <ol class="vdm-log">${logItems}</ol>
+        <div class="vdm-tabs">
+          <button type="button" class="vdm-tab${this.#tab === "log" ? " vdm-tab--active" : ""}" data-vdm-tab="log">Log</button>
+          <button type="button" class="vdm-tab${this.#tab === "npcs" ? " vdm-tab--active" : ""}" data-vdm-tab="npcs">Bekannte NPCs (${knownNpcs.length})</button>
+        </div>
+        ${this.#tab === "npcs" ? this.#buildJournalHtml(knownNpcs) : `<ol class="vdm-log">${logItems}</ol>`}
         <form class="vdm-input">
           <div class="vdm-input-row">
             <input
@@ -628,6 +735,17 @@ export class VirtualDmPanel extends foundry.applications.api.ApplicationV2 {
       </div>
     `;
   }
+}
+
+function formatSeen(at: string | null, scene: string | null): string {
+  if (at === null) {
+    return "unbekannt";
+  }
+  const date = new Date(at);
+  const time = Number.isNaN(date.getTime())
+    ? at
+    : date.toLocaleString("de-DE", { dateStyle: "short", timeStyle: "short" });
+  return scene === null ? time : `${time} · ${scene}`;
 }
 
 function escapeHtml(value: string): string {
