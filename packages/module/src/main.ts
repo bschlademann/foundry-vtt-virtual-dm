@@ -14,7 +14,7 @@ import { VirtualDmPanel } from "./panel";
 import { rollAbilityCheck, rollSkillCheck } from "./rolls";
 import { getSettings, MODULE_ID, MODULE_VERSION, registerSettings } from "./settings";
 import { VirtualDmSocket, type ConnectionState } from "./socket";
-import { speakText } from "./tts";
+import { playTtsAudio, speakText } from "./tts";
 
 const CHECK_SKILL = "per" as const;
 const CHECK_DC = 14;
@@ -322,19 +322,27 @@ function handleServerMessage(message: ServerMessage): void {
 
     case "dmAnswer":
       log(`[DM, OOC] ${message.text}`, "Spielleiter");
-      if (getSettings().ttsEnabled) {
+      if (shouldUseSystemTts()) {
         speakText(message.text, "Spielleiter");
       }
       return;
 
-    case "postChat":
+    case "postChat": {
+      const useSystemTts = shouldUseSystemTts();
       for (const delivery of message.messages) {
         const text = stripHtml(delivery.content);
         log(`[${delivery.speaker.alias}] ${text}`, delivery.speaker.alias);
         void postChatLine(delivery.speaker, delivery.content);
-        if (getSettings().ttsEnabled) {
+        if (useSystemTts) {
           speakText(text, delivery.speaker.alias);
         }
+      }
+      return;
+    }
+
+    case "ttsAudio":
+      if (shouldUsePiperTts()) {
+        playTtsAudio(message);
       }
       return;
 
@@ -353,6 +361,16 @@ function handleServerMessage(message: ServerMessage): void {
     case "error":
       return;
   }
+}
+
+function shouldUseSystemTts(): boolean {
+  const settings = getSettings();
+  return settings.ttsEnabled && settings.ttsMode === "system";
+}
+
+function shouldUsePiperTts(): boolean {
+  const settings = getSettings();
+  return settings.ttsEnabled && settings.ttsMode === "piper";
 }
 
 function stripHtml(value: string): string {
