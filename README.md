@@ -64,11 +64,11 @@ python -m pip install --user piper-tts==1.9.2
 
 $voiceDir = "$HOME\.cache\virtual-dm\piper"
 New-Item -ItemType Directory -Force $voiceDir | Out-Null
-$base = "https://huggingface.co/rhasspy/piper-voices/resolve/main/de/de_DE/thorsten_emotional/medium"
-Invoke-WebRequest "$base/de_DE-thorsten_emotional-medium.onnx" `
-  -OutFile "$voiceDir\de_DE-thorsten_emotional-medium.onnx"
-Invoke-WebRequest "$base/de_DE-thorsten_emotional-medium.onnx.json" `
-  -OutFile "$voiceDir\de_DE-thorsten_emotional-medium.onnx.json"
+$base = "https://huggingface.co/rhasspy/piper-voices/resolve/main/de/de_DE/kerstin/medium"
+Invoke-WebRequest "$base/de_DE-kerstin-medium.onnx" `
+  -OutFile "$voiceDir\de_DE-kerstin-medium.onnx"
+Invoke-WebRequest "$base/de_DE-kerstin-medium.onnx.json" `
+  -OutFile "$voiceDir\de_DE-kerstin-medium.onnx.json"
 ```
 
 In `.env` sind `TTS_ENGINE=piper` (Default), `TTS_MODEL` (Default: obiger Pfad),
@@ -91,8 +91,13 @@ Server-Modell verfügbar; _Aus_ deaktiviert das Vorlesen im Modul.
 Der Python-Prozess wird beim ersten Bedarf gestartet und hält das Modell im
 Speicher. Wiederholte Zeilen werden zwischengespeichert. Fehlt Piper oder das
 Modell, laufen Chat und Spielflow normal weiter; es gibt dann nur keine
-Audio-Nachrichten. Die Stimme `thorsten_emotional` ist CC0, die Piper-Engine
-selbst GPL.
+Audio-Nachrichten. Die Stimme `kerstin-medium` ist CC0, die Piper-Engine selbst
+GPL.
+
+`kerstin-medium` hat nur einen Sprecher; die frühere Emotions-Zuordnung pro NPC
+entfällt damit und alle Charaktere klingen gleich. Wer die acht Stimmungen
+zurückwill, setzt `TTS_MODEL` auf `de_DE-thorsten_emotional-medium.onnx` – diese
+Dateien können neben der neuen Stimme im Cache liegen bleiben.
 
 **Troubleshooting:** Klangen Umlaute früher wie „Tilde“ oder „Absatz“, lag das an
 Pythons `cp1252`-Stdin unter Windows. Der Helper stellt stdin, stdout und stderr
