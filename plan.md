@@ -307,10 +307,97 @@ So können NPCs irren oder lügen, ohne die objektive Wahrheit zu verlieren.
   `disposition`, `label`, `notes`, `reason`), damit geklärte Missverständnisse
   nicht als veraltetes Label im NPC-State hängen bleiben.
 - Für Influence-Checks kann das Modell die Interaktion strukturiert einordnen
-  (z. B. `interaction`: persuasion/deception/intimidation/performance/animal_handling,
+  (`interaction`: `per`/`dec`/`itm`/`prf`/`ani` gemäß Skill-Whitelist,
   `feasibility`: willing/hesitant/unwilling, `risk`: none/minor/significant).
   Der Server validiert und setzt daraus deterministisch die Konsequenz fest
-  (kein Check bei willing/unwilling, Check nur bei hesitant).
+  (kein Check bei willing/unwilling, Check nur bei hesitant, DC 15/20).
+
+### 4.8 PC-sichtbares NPC-Gedächtnis (M9)
+
+Problem: Der DM darf nicht „der Zwerg“ sagen, wenn sowohl der PC als auch ein
+NPC Zwerge sind. Der SC wird immer als **du** (oder beim Namen, wenn eindeutig)
+bezeichnet. Ein NPC wird beim **ersten Auftreten in einer Szene** namentlich und
+mit einer kurzen, öffentlichen Beschreibung eingeführt; danach dürfen etablierte
+Kennungen („der Zwerg am Wandtisch“) benutzt werden, solange sie eindeutig
+bleiben. Das ist eine Prompt-Regel (kein Retry, kein Ablehnen des Turns).
+
+Der Spieler soll sich nach einer Pause schnell wieder zurechtfinden. Dafür gibt
+es getrennt vom DM-NPC-State ein **PC-sichtbares Profil** pro NPC:
+
+```json
+{
+  "npcId": "brok",
+  "appearance": "Kräftiger Zwerg mit wettergegerbtem Gesicht und rußiger Kleidung.",
+  "aliases": ["der Zwerg am Wandtisch"],
+  "firstSeen": { "sceneId": "taverne", "at": "2026-12-19T18:12:00Z", "turnId": "turn_..." },
+  "lastSeen": { "sceneId": "taverne", "at": "2026-12-19T18:20:00Z", "turnId": "turn_..." },
+  "knowledge": [
+    {
+      "text": "Brok bewacht die Karawane und sitzt am Wandtisch.",
+      "sceneId": "taverne",
+      "at": "2026-12-19T18:12:00Z",
+      "turnId": "turn_..."
+    }
+  ],
+  "questIds": ["q-karawane"]
+}
+```
+
+- Gespeichert als `campaigns/<id>/profiles/<npcId>.json`, Zod-validiert und
+  atomar geschrieben. Das Profil enthält **nur öffentliche** Informationen;
+  `secrets`, `ogas.goal/stake`, NPC-Wissenszustände und DM-Notizen bleiben
+  vollständig draußen.
+- `appearance` und `aliases` werden beim ersten Auftreten aus der Narration
+  übernommen (fehlt die Beschreibung, bleibt das Feld „noch nicht beschrieben“).
+  `knowledge` ist eine kurze, deduplizierte Liste mit Szene/Zeit/Turn-Quelle.
+- Quests sind eine eigene Entität in `campaigns/<id>/quests/<id>.json`:
+
+```json
+{
+  "id": "q-karawane",
+  "title": "Wohin fuhr die Karawane?",
+  "status": "open",
+  "summary": "Öffentlich bekannter Auftrag: Das Ziel der Karawane herausfinden.",
+  "npcIds": ["brok", "mara"],
+  "sceneId": "taverne"
+}
+```
+
+- `status`: `open | active | completed | failed`. `summary` ist öffentlich;
+  geheime Quest-Ziele gehören in `facts`/`secrets`, nicht hierher. Das Profil
+  zeigt nur die verknüpften Titel/Status, nicht den vollen Quest-Text.
+- Das Turn-JSON darf Profile/Quests **vorschlagen**, nie selbst setzen:
+
+```json
+"state": {
+  "profiles": [
+    {
+      "npcId": "brok",
+      "appearance": "Kräftiger Zwerg mit wettergegerbtem Gesicht.",
+      "aliases": ["der Zwerg am Wandtisch"],
+      "knowledge": ["Brok sitzt bewaffnet am Wandtisch."],
+      "questIds": ["q-karawane"]
+    }
+  ],
+  "quests": [
+    {
+      "id": "q-karawane",
+      "title": "Wohin fuhr die Karawane?",
+      "status": "open",
+      "summary": "Das Ziel der Karawane herausfinden.",
+      "npcIds": ["brok"]
+    }
+  ]
+}
+```
+
+- Der Server validiert IDs, klemmt Längen/Anzahlen, verwirft Duplikate und
+  filtert alles, was nicht aus öffentlichem Kontext stammt. Änderungen werden
+  mit `reason`/`at` geloggt; es gibt keinen zusätzlichen LLM-Call.
+- Das Foundry-Panel erhält ein Register **„Bekannte NPCs“** mit Liste und
+  Detailansicht: Aussehen, Kennungen, erste/last Begegnung, „Was ich weiß“ und
+  verknüpfte Quests. Die Daten kommen als `knownNpcs`-Nachricht beim Connect und
+  nach jedem Turn/Aftermath; ein Neustart ändert nichts daran.
 
 ---
 
@@ -599,6 +686,23 @@ startet ein zweiter, engerer Modell-Call:
 - Nach **Abbrechen** oder einem Wurf-Fehler gibt es keine Folge-Erzählung.
   Der Dev-Button **Wurf-Test** bleibt ein einpassiger Spike ohne Folge.
 
+### 6.5 Eindeutige Referenzen (M9)
+
+Der aktive SC ist in Narration und Dialog nie nur „der Zwerg“, „die
+Halbelfin“ oder ein anderes Merkmal, das auch ein anwesender NPC tragen kann.
+Gemeint ist immer **du**; der Name des SCs nur, wenn dadurch keine Mehrdeutigkeit
+entsteht.
+
+- Beim ersten Auftreten eines NPCs in einer Szene nennt die Narration seinen
+  Namen und eine kurze, öffentliche Beschreibung, bevor ein Pronomen oder eine
+  Kennung benutzt wird.
+- Kennungen wie „der Zwerg am Wandtisch“ dürfen erst nach etablierter
+  Beschreibung verwendet werden und müssen eindeutig bleiben. Bei Kollisionen
+  (zwei Zwerge, zwei Wirtinnen) wird der Name oder ein unterscheidender Ort
+  ergänzt.
+- Der Server prüft das nicht technisch und lehnt keinen Turn ab; die Regel steht
+  im System-Prompt und wird über Mock-/Integrationstests abgesichert.
+
 ---
 
 ## 7. Foundry-Modul
@@ -708,10 +812,11 @@ und liefert:
 ### 8.3 Prompt-Aufbau
 
 1. **System:** Rolle, Regeln, Ausgabeschema, Sprachpolitik, Sicherheitsregeln.
-2. **Welt:** Kampagne, Szene, Ziel, anwesende NPCs, Beziehungen, relevantes Wissen.
+2. **Welt:** Kampagne, Szene, Ziel, anwesende NPCs, Beziehungen, relevantes
+   Wissen sowie die öffentlichen Steckbrief-Infos etablierter NPCs.
 3. **Historie:** letzte Turns, ggf. zusammengefasst.
 4. **Spieleraktion** oder **Spieler-Rede** mit Zielnamen (nur adressierte NPCs
-   dürfen sprechen).
+   dürfen sprechen) plus die Regeln aus §6.5 für eindeutige Referenzen.
 5. **Zweiter Call:** Wurfergebnis und Erfolg/Misserfolg.
 6. **OOC-Call:** eigener Plain-Text-Prompt mit ausschließlich öffentlichem
    Kontext (keine Geheimnisse, keine Wissenszustände), aber mit den letzten
@@ -850,6 +955,12 @@ BASE_URL=http://127.0.0.1:11434/v1
 6. Ein Geheimnis wird nur unter definierten Bedingungen preisgegeben, sonst zurückgehalten.
 7. Der DM würfelt nie selbst und erfindet keine Ergebnisse.
 8. Der Foundry-Chat zeigt Narration/NPCs mit korrektem Sprecher und Bild.
+9. Bei gleichen Merkmalen (z. B. PC und Brok sind Zwerge) ist der PC im Text
+   eindeutig „du“; NPCs werden beim ersten Auftreten namentlich und öffentlich
+   beschrieben, und Kennungen bleiben eindeutig.
+10. Das Panel-Register „Bekannte NPCs“ zeigt Aussehen, Kennungen, erste/last
+    Begegnung, „Was ich weiß“ und verknüpfte Quests. Nach einem Neustart sind
+    die Daten weiterhin da; keine Secrets oder DM-only-Infos sind sichtbar.
 
 ---
 
@@ -868,10 +979,11 @@ BASE_URL=http://127.0.0.1:11434/v1
 | M6 | Two-Pass nach Checks: Folge-Erzählung mit finalem Wurfergebnis | Erfolg/Misserfolg erzeugt unterschiedliche Konsequenz, kein zweiter Check im Folge-Call |
 | M7 | NPC-State, Beziehungen, Wissen, Persistenz | Affinität/Wissenszustand ändern sich nachvollziehbar und überleben einen Neustart; veraltete Beziehungslabels/-notizen werden bei geklärten Missverständnissen aktualisiert (mit History) und nicht weiter als aktueller Stand in den Prompt gegeben (umgesetzt) |
 | M8 | Taverne-Abnahme + Doku | alle 8 Kriterien erfüllt (implementiert; Foundry-Smoke manuell, Doku in README) |
+| M9 | PC-sichtbares NPC-Gedächtnis | eindeutige Referenzen im Prompt; Panel-Register „Bekannte NPCs“ mit Aussehen, Wissen, Begegnungen und Quest-Links; Profil-/Quest-Daten persistiert und publik gefiltert |
 
 M2 und M3 sind die größten technischen Risiken und laufen bewusst früh, teilweise parallel.
 
-**Stand:** M0–M8 umgesetzt. M1/M2 sind im Foundry abgenommen (Panel,
+**Stand:** M0–M8 umgesetzt, M9 geplant. M1/M2 sind im Foundry abgenommen (Panel,
 PC-Import, server-getriggerter Check mit genau einer dnd5e-Würfelkarte,
 DM-Auswertung im Chat). M3 ist verifiziert: Ein echter Big-Pickle-Call über den
 Session-Adapter liefert ein valides Turn-JSON (`fallback: false`, 1 Versuch).
@@ -903,7 +1015,11 @@ ohne Check, nur `hesitant` mit kanonischem SG 15/20. Die öffentliche
 Turn-Historie liegt als begrenzter Ringpuffer in `history.json`; der
 Prompt/OOC-Kontext sieht nur die letzten 6 Turns. M8 ist dokumentiert und
 durch Typecheck, Tests und Build abgesichert; die Foundry-Tavernenabnahme bleibt
-eine manuelle Checkliste in der README.
+eine manuelle Checkliste in der README. **M9** ist geplant: Der SC wird im Text
+immer eindeutig als „du“ bezeichnet, NPCs werden beim ersten Auftreten
+beschrieben, und ein Panel-Register „Bekannte NPCs“ bündelt Aussehen, Wissen,
+Begegnungen und Quest-Links – persistiert, aber ausschließlich mit
+öffentlichen Daten.
 
 ---
 
@@ -919,6 +1035,7 @@ eine manuelle Checkliste in der README.
 | Kontextgröße und Latenz | kurze Historie, Fakten-Retrieval, Checks nur wenn nötig |
 | Modellfehler/ungültiges JSON | Zod-Validierung, Retry, deterministischer Fallback |
 | Prompt Injection über Spielerchat | Input strikt als User-Rolle, Systemregeln unveränderlich |
+| Mehrdeutige Referenzen („der Zwerg“ bei PC und NPC) | Prompt-Regel §6.5: SC immer „du“, NPC beim ersten Auftreten benennen/beschreiben; Kennungen müssen eindeutig sein |
 | Scope Creep | eine Szene, ein PC, Checks only; Rest explizit post-MVP |
 
 ---
@@ -926,7 +1043,8 @@ eine manuelle Checkliste in der README.
 ## 14. Später (post-MVP)
 
 - Vollständiger Markdown-Abenteuer-Parser mit mehreren Szenen.
-- Szenenübergänge und Quest-Tracking.
+- Szenenübergänge und vollständiges Quest-Tracking über mehrere Szenen (M9
+  enthält nur öffentliche Titel/Status und NPC-Links).
 - Schreibzugriff auf Charakterbögen (HP, Zustände, Inventar).
 - Kampf mit Initiative und Gegnern.
 - Mehrere Spieler, GM-Relay, Remote-Clients.
