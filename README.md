@@ -87,6 +87,12 @@ Modell, laufen Chat und Spielflow normal weiter; es gibt dann nur keine
 Audio-Nachrichten. Die Stimme `thorsten_emotional` ist CC0, die Piper-Engine
 selbst GPL.
 
+**Troubleshooting:** Klangen Umlaute früher wie „Tilde“ oder „Absatz“, lag das an
+Pythons `cp1252`-Stdin unter Windows. Der Helper stellt stdin, stdout und stderr
+jetzt auf UTF-8 um und wird zusätzlich mit `-X utf8` / `PYTHONUTF8=1` gestartet.
+Nach dem Update den Server neu starten. Bei einem eigenen Starter dieselben
+Flags verwenden.
+
 ### Modul in Foundry installieren
 
 Foundry (Desktop-App) lädt Module aus `<User Data>/Data/modules`. Während der
