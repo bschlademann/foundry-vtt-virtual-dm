@@ -196,9 +196,38 @@ Das Eingabefeld kennt drei Absichten:
 Nach Änderungen am Modul `pnpm build:module` ausführen und Foundry neu laden
 (F5), sonst läuft der alte Stand aus dem Speicher.
 
+### M7/M8 ausprobieren (Beziehungen, Influence, Abnahme)
+
+- **Beziehungen:** Der NPC-State enthält eine `disposition`
+  (`friendly`/`indifferent`/`hostile`, Default `indifferent`) als primäre 5e-
+  Haltung; `affinity` (`−10…+10`) bleibt ein sekundärer Verlaufswert. Wird ein
+  Missverständnis geklärt, kann das Modell kontrolliert `label`/`notes` und die
+  Disposition aktualisieren. Der Server schreibt eine `history` mit Grund und
+  Zeitstempel und gibt veraltete Labels nicht mehr als aktuellen Stand in den
+  Prompt. Affinität, Wissenszustand, Beziehungen und die öffentliche Turn-Historie
+  werden in `campaigns/<name>/` persistiert und nach einem Neustart geladen.
+- **Influence:** Bei sozialen Bitten liefert das Turn-JSON ein `influence`-Feld
+  mit `npcId`, `interaction` (`per`/`dec`/`itm`/`prf`/`ani`), vorgeschlagener
+  `feasibility` und `risk` aus NPC-Sicht (`none`/`minor`/`significant`). Der
+  Server berechnet Machbarkeit und SG deterministisch aus Disposition und Risiko:
+  `willing` und `unwilling` erzeugen **keinen** Check (das Panel zeigt eine kurze
+  Nachricht), nur `hesitant` öffnet das bekannte Check-Angebot mit kanonischem
+  SG 10 oder 20. Ein zusätzlicher Modell-Call findet nicht statt.
+- **Öffentliche Historie:** `history.json` speichert höchstens 20 kompakte,
+  öffentliche Turns; das Promptfenster bleibt auf die letzten 6 Einträge
+  begrenzt. `@DM` nutzt dasselbe Fenster, antwortet aber nur im Panel und
+  ausschließlich mit öffentlichem Kontext.
+
+**Manuelle Abnahme (Taverne):** PC importieren, Szene starten, mit allen drei
+NPCs sprechen, eine soziale Bitte mit `willing`/`hesitant`/`unwilling` auslösen,
+Wurf und Folge prüfen, danach den Server neu starten und prüfen, ob
+Disposition/Affinität/Wissen und die letzten Turns erhalten blieben. Geheimnisse
+dürfen nur nach der definierten Bedingung erscheinen; Foundry würfelt, der DM
+erfindet keine Ergebnisse.
+
 ## Status
 
-Aktuell: **M0–M6** abgeschlossen. M1/M2 sind in der Foundry-Desktop-App
+Aktuell: **M0–M8** abgeschlossen. M1/M2 sind in der Foundry-Desktop-App
 abgenommen (PC-Import über `actor.toObject()`, normalisierte Charakter-Sicht,
 server-getriggerter Skill-Check mit genau einer dnd5e-Würfelkarte, DM-Auswertung
 im Chat). **M3** ist verifiziert: Ein echter Big-Pickle-Call über den
@@ -215,7 +244,7 @@ Szenenstart, Spieleraktion und Foundry-gewürfelten Check über den echten
 WebSocket-Hub aus. **M5.5** ist umgesetzt und getestet: ein gemeinsamer Parser
 für Aktion/Rede/OOC, atomare Auflösung mehrerer Ziele, ein gefiltertes
 `@`-Dropdown mit Verkettung und Szenenkopf, PC-Redechatzeile sowie ein eigener
-OOC-Pfad ohne Geheimnisse und ohne Turn-Historie. **M5.6** ist umgesetzt und
+OOC-Pfad ohne Geheimnisse, aber mit den letzten öffentlichen Turns als Bezug. **M5.6** ist umgesetzt und
 getestet: Checks sind serverseitige Angebote mit Würfelwahl und Ablaufzeit,
 Wurfergebnisse nennen alle d20-Augen und das Total, Sprecherfarben sind
 kontrastreich, und TTS nutzt optionale Systemstimmen. **M6** ist umgesetzt und
@@ -224,4 +253,11 @@ unmittelbare Konsequenz erzählt (`TurnAftermathSchema`). Der Call sieht die
 finalen Würfel, darf aber keinen neuen Check vorschlagen und keine Werte ändern;
 sein Ergebnis wird als eigener `aftermath`-Eintrag in die Turn-Historie
 übernommen. Scheitert er, bleibt das deterministische Wurfergebnis stehen.
-Nächster Schritt: **M7** (NPC-State, Beziehungen, Wissen, Persistenz).
+**M7** ist umgesetzt und getestet: NPC-State (Affinität, Wissen, Disposition
+und kontrollierte Beziehungs-/Label-Updates mit History) wird atomar
+persistiert, veraltete Labels erscheinen nicht mehr im Prompt, soziale
+Influence wird serverseitig aus Disposition und Risiko klassifiziert (Check nur
+bei `hesitant`), und die öffentliche Turn-Historie überlebt einen Neustart in
+einem begrenzten `history.json`-Ringpuffer. **M8** ist dokumentiert und durch
+`pnpm typecheck`, `pnpm test` und `pnpm build` abgesichert; die Foundry-Abnahme
+der Taverne steht als manuelle Checkliste oben.

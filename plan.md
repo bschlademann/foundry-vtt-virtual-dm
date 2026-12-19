@@ -300,7 +300,7 @@ So können NPCs irren oder lügen, ohne die objektive Wahrheit zu verlieren.
 - `state` ist optional, aber strikt validiert.
 - IDs müssen auf bekannte Entitäten verweisen.
 
-**Erweiterung für M7 (Influence/Beziehung, noch zu schema-spezifizieren):**
+**Erweiterung für M7 (Influence/Beziehung, schema-spezifiziert):**
 
 - `state.affinity[]` bleibt für kleine, nachvollziehbare Affinitätsdeltas.
 - Zusätzlich kann das Modell kontrollierte Beziehungsupdates vorschlagen (z. B.
@@ -866,12 +866,12 @@ BASE_URL=http://127.0.0.1:11434/v1
 | M5.5 | Adressierung: `@`-Dropdown, Rede, OOC | `@Name`, mehrere Ziele und `@DM` funktionieren im Panel |
 | M5.6 | Check-Angebot, Wurfdetails, Sprecherfarben, TTS | Checks starten erst per Button, Ergebnis ist im Chat ablesbar |
 | M6 | Two-Pass nach Checks: Folge-Erzählung mit finalem Wurfergebnis | Erfolg/Misserfolg erzeugt unterschiedliche Konsequenz, kein zweiter Check im Folge-Call |
-| M7 | NPC-State, Beziehungen, Wissen, Persistenz | Affinität/Wissenszustand ändern sich nachvollziehbar und überleben einen Neustart; veraltete Beziehungslabels/-notizen werden bei geklärten Missverständnissen aktualisiert (mit History) und nicht weiter als aktueller Stand in den Prompt gegeben |
-| M8 | Taverne-Abnahme + Doku | alle 8 Kriterien erfüllt |
+| M7 | NPC-State, Beziehungen, Wissen, Persistenz | Affinität/Wissenszustand ändern sich nachvollziehbar und überleben einen Neustart; veraltete Beziehungslabels/-notizen werden bei geklärten Missverständnissen aktualisiert (mit History) und nicht weiter als aktueller Stand in den Prompt gegeben (umgesetzt) |
+| M8 | Taverne-Abnahme + Doku | alle 8 Kriterien erfüllt (implementiert; Foundry-Smoke manuell, Doku in README) |
 
 M2 und M3 sind die größten technischen Risiken und laufen bewusst früh, teilweise parallel.
 
-**Stand:** M0–M5.5 umgesetzt. M1/M2 sind im Foundry abgenommen (Panel,
+**Stand:** M0–M8 umgesetzt. M1/M2 sind im Foundry abgenommen (Panel,
 PC-Import, server-getriggerter Check mit genau einer dnd5e-Würfelkarte,
 DM-Auswertung im Chat). M3 ist verifiziert: Ein echter Big-Pickle-Call über den
 Session-Adapter liefert ein valides Turn-JSON (`fallback: false`, 1 Versuch).
@@ -894,8 +894,16 @@ die Web Speech API Narration und Dialog vor. M6 ist umgesetzt: Nach dem Wurf
 folgt ein zweiter Modell-Call mit dem finalen Ergebnis; er erzählt nur die
 unmittelbare Konsequenz, schlägt keinen Check vor, ändert keinen State und wird
 als `aftermath` in die Turn-Historie übernommen. Scheitert er, bleibt das
-Wurfergebnis ohne erfundene Konsequenz stehen. Nächster Schritt: M7 (NPC-State,
-Beziehungen, Wissen, Persistenz).
+Wurfergebnis ohne erfundene Konsequenz stehen. M7 ist umgesetzt: NPC-State
+(Affinität, Wissen, Disposition und kontrollierte Beziehungs-/Label-Updates mit
+History) wird atomar persistiert und überlebt einen Neustart; veraltete Labels
+bleiben nicht als aktueller Stand im Prompt. Soziale Influence wird
+serverseitig aus Disposition und Risiko klassifiziert – `willing`/`unwilling`
+ohne Check, nur `hesitant` mit kanonischem SG 10/20. Die öffentliche
+Turn-Historie liegt als begrenzter Ringpuffer in `history.json`; der
+Prompt/OOC-Kontext sieht nur die letzten 6 Turns. M8 ist dokumentiert und
+durch Typecheck, Tests und Build abgesichert; die Foundry-Tavernenabnahme bleibt
+eine manuelle Checkliste in der README.
 
 ---
 
