@@ -287,4 +287,26 @@ describe("ServerMessageSchema", () => {
   it("rejects an empty out-of-character answer", () => {
     expect(ServerMessageSchema.safeParse({ type: "dmAnswer", text: "   " }).success).toBe(false);
   });
+
+  it("accepts offline TTS audio", () => {
+    const audio = {
+      type: "ttsAudio",
+      id: "tts-1",
+      speaker: "Brok",
+      mimeType: "audio/wav",
+      audio: "UklGRg==",
+    };
+    expect(ServerMessageSchema.parse(audio)).toEqual(audio);
+  });
+
+  it("rejects TTS audio without base64 data", () => {
+    const result = ServerMessageSchema.safeParse({
+      type: "ttsAudio",
+      id: "tts-1",
+      speaker: "Brok",
+      mimeType: "audio/wav",
+      audio: "not base64!",
+    });
+    expect(result.success).toBe(false);
+  });
 });
