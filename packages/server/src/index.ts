@@ -10,6 +10,9 @@ import { createLlmAdapter } from "./llm/factory";
 import { createLogger } from "./logger";
 import { createOrchestrator } from "./orchestrator/orchestrator";
 import { createCampaignStore } from "./store/campaign-store";
+import { createPiperSynthesizer } from "./tts/piper";
+import { createTtsRelay, type TtsRelay } from "./tts/relay";
+import type { Synthesizer } from "./tts/types";
 
 const envPath = loadDotEnv();
 
@@ -26,10 +29,41 @@ if (config.token.length === 0) {
 
 const hub = await startHub({ port: config.port, token: config.token, logger });
 const store = createCampaignStore({ rootDir: config.campaignDir });
+
+const ttsEnabled = config.ttsEngine !== "off";
+const synthesizer: Synthesizer = ttsEnabled
+  ? createPiperSynthesizer({
+      python: config.ttsPython,
+      model: config.ttsModel,
+      timeoutMs: config.ttsTimeoutMs,
+      logger,
+    })
+  : {
+      name: "off",
+      async synthesize() {
+        return null;
+      },
+      async close() {},
+    };
+
+let tts: TtsRelay | null = null;
 const transport = {
-  sendTo: (clientId: string, message: ServerMessage) => hub.sendTo(clientId, message),
-  broadcast: (message: ServerMessage) => hub.broadcast(message),
+  sendTo: (clientId: string, message: ServerMessage) => {
+    const delivered = hub.sendTo(clientId, message);
+    if (delivered) {
+      tts?.queue(clientId, message);
+    }
+    return delivered;
+  },
+  broadcast: (message: ServerMessage) => {
+    const delivered = hub.broadcast(message);
+    if (delivered > 0) {
+      tts?.queueBroadcast(message);
+    }
+    return delivered;
+  },
 };
+tts = createTtsRelay({ transport, synthesizer, enabled: ttsEnabled, logger });
 const bridge = createBridge({ transport, logger });
 
 const orchestrator = createOrchestrator({
@@ -82,7 +116,8 @@ orchestrator.sendSceneState();
 
 logger.info(
   `WebSocket hub listening on ws://127.0.0.1:${hub.port} ` +
-    `(adapter ${llm.name}, provider ${config.modelProvider}, model ${config.model})`,
+    `(adapter ${llm.name}, provider ${config.modelProvider}, model ${config.model}, ` +
+    `tts ${ttsEnabled ? synthesizer.name : "off"})`,
 );
 logger.info(
   `Campaign directory ${store.rootDir} ` +
@@ -98,6 +133,7 @@ async function shutdown(signal: string): Promise<void> {
   shuttingDown = true;
   logger.info(`Received ${signal}, shutting down`);
   await orchestrator.idle();
+  await tts?.close();
   try {
     await llm.close?.();
   } catch (error) {

@@ -1,3 +1,4 @@
+import { homedir } from "node:os";
 import { resolve } from "node:path";
 
 export type ModelProvider = "mock" | "opencode" | "openai-compatible";
@@ -6,6 +7,9 @@ export type ModelProvider = "mock" | "opencode" | "openai-compatible";
 export type OpenCodeMode = "session" | "generate";
 
 export type LogLevel = "debug" | "info" | "warn" | "error";
+
+/** Local Piper synthesis or no server-side audio at all. */
+export type TtsEngine = "piper" | "off";
 
 export interface ServerConfig {
   port: number;
@@ -27,14 +31,27 @@ export interface ServerConfig {
   llmTimeoutMs: number;
   language: string;
   logLevel: LogLevel;
+  ttsEngine: TtsEngine;
+  ttsModel: string;
+  ttsPython: string;
+  ttsTimeoutMs: number;
 }
 
 const PROVIDERS: readonly ModelProvider[] = ["mock", "opencode", "openai-compatible"];
 const OPENCODE_MODES: readonly OpenCodeMode[] = ["session", "generate"];
 const LOG_LEVELS: readonly LogLevel[] = ["debug", "info", "warn", "error"];
+const TTS_ENGINES: readonly TtsEngine[] = ["piper", "off"];
 
 const DEFAULT_PORT = 8787;
 const DEFAULT_CAMPAIGN_DIR = "./campaigns/fluesterwald";
+const DEFAULT_TTS_TIMEOUT_MS = 30_000;
+const DEFAULT_TTS_MODEL = resolve(
+  homedir(),
+  ".cache",
+  "virtual-dm",
+  "piper",
+  "de_DE-thorsten_emotional-medium.onnx",
+);
 
 export interface LoadConfigOptions {
   /**
@@ -74,13 +91,19 @@ export function loadConfig(
     );
   }
 
+  const ttsEngine = (env.TTS_ENGINE ?? "piper") as TtsEngine;
+  if (!TTS_ENGINES.includes(ttsEngine)) {
+    throw new Error(
+      `Unknown TTS_ENGINE "${ttsEngine}". Expected one of: ${TTS_ENGINES.join(", ")}`,
+    );
+  }
+
+  const baseDir = options.baseDir ?? process.cwd();
+
   return {
     port: parsePort(env.PORT),
     token: env.TOKEN ?? "",
-    campaignDir: resolve(
-      options.baseDir ?? process.cwd(),
-      env.CAMPAIGN_DIR ?? DEFAULT_CAMPAIGN_DIR,
-    ),
+    campaignDir: resolve(baseDir, env.CAMPAIGN_DIR ?? DEFAULT_CAMPAIGN_DIR),
     modelProvider,
     model: env.MODEL ?? "big-pickle",
     ...(env.BASE_URL ? { baseUrl: env.BASE_URL } : {}),
@@ -92,6 +115,10 @@ export function loadConfig(
     llmTimeoutMs: parseTimeout(env.LLM_TIMEOUT_MS),
     language: env.LANGUAGE ?? "de",
     logLevel,
+    ttsEngine,
+    ttsModel: resolve(baseDir, env.TTS_MODEL ?? DEFAULT_TTS_MODEL),
+    ttsPython: env.PIPER_PYTHON ?? "python",
+    ttsTimeoutMs: parseTtsTimeout(env.TTS_TIMEOUT_MS),
   };
 }
 
@@ -118,6 +145,20 @@ function parseTimeout(raw: string | undefined): number {
   if (!Number.isInteger(timeout) || timeout < 1_000 || timeout > 600_000) {
     throw new Error(
       `Invalid LLM_TIMEOUT_MS "${raw}". Expected an integer between 1000 and 600000.`,
+    );
+  }
+  return timeout;
+}
+
+function parseTtsTimeout(raw: string | undefined): number {
+  if (raw === undefined || raw === "") {
+    return DEFAULT_TTS_TIMEOUT_MS;
+  }
+
+  const timeout = Number(raw);
+  if (!Number.isInteger(timeout) || timeout < 1_000 || timeout > 120_000) {
+    throw new Error(
+      `Invalid TTS_TIMEOUT_MS "${raw}". Expected an integer between 1000 and 120000.`,
     );
   }
   return timeout;
