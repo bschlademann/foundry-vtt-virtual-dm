@@ -223,11 +223,13 @@ NPCs sprechen, eine soziale Bitte mit `willing`/`hesitant`/`unwilling` auslösen
 Wurf und Folge prüfen, danach den Server neu starten und prüfen, ob
 Disposition/Affinität/Wissen und die letzten Turns erhalten blieben. Geheimnisse
 dürfen nur nach der definierten Bedingung erscheinen; Foundry würfelt, der DM
-erfindet keine Ergebnisse.
+erfindet keine Ergebnisse. Im Register „Bekannte NPCs“ prüfen, dass Aussehen,
+Kennungen, Begegnungen, Wissen und Quest-Links nach einem Neustart erhalten
+bleiben und keine Secrets oder DM-only-Notizen enthalten.
 
 ## Status
 
-Aktuell: **M0–M8** abgeschlossen. M1/M2 sind in der Foundry-Desktop-App
+Aktuell: **M0–M9** abgeschlossen. M1/M2 sind in der Foundry-Desktop-App
 abgenommen (PC-Import über `actor.toObject()`, normalisierte Charakter-Sicht,
 server-getriggerter Skill-Check mit genau einer dnd5e-Würfelkarte, DM-Auswertung
 im Chat). **M3** ist verifiziert: Ein echter Big-Pickle-Call über den
@@ -260,4 +262,10 @@ Influence wird serverseitig aus Disposition und Risiko klassifiziert (Check nur
 bei `hesitant`), und die öffentliche Turn-Historie überlebt einen Neustart in
 einem begrenzten `history.json`-Ringpuffer. **M8** ist dokumentiert und durch
 `pnpm typecheck`, `pnpm test` und `pnpm build` abgesichert; die Foundry-Abnahme
-der Taverne steht als manuelle Checkliste oben.
+der Taverne steht als manuelle Checkliste oben. **M9** ist umgesetzt und
+getestet: Das Turn-JSON darf öffentliche Profil-/Quest-Vorschläge enthalten, die
+der Server gegen die tatsächliche Narration/Dialoge filtert. Profile und Quests
+werden in `profiles/` bzw. `quests/` persistiert, als `knownNpcs` beim Connect und
+nach Turns/Aftermath ans Panel gesendet und dort im Register „Bekannte NPCs“
+dargestellt; GM-Geheimnisse, Ziele und verborgene Wissenszustände bleiben
+ausgeschlossen. Die visuelle Foundry-Prüfung des Registers steht noch aus.

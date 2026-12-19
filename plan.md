@@ -979,11 +979,11 @@ BASE_URL=http://127.0.0.1:11434/v1
 | M6 | Two-Pass nach Checks: Folge-Erzählung mit finalem Wurfergebnis | Erfolg/Misserfolg erzeugt unterschiedliche Konsequenz, kein zweiter Check im Folge-Call |
 | M7 | NPC-State, Beziehungen, Wissen, Persistenz | Affinität/Wissenszustand ändern sich nachvollziehbar und überleben einen Neustart; veraltete Beziehungslabels/-notizen werden bei geklärten Missverständnissen aktualisiert (mit History) und nicht weiter als aktueller Stand in den Prompt gegeben (umgesetzt) |
 | M8 | Taverne-Abnahme + Doku | alle 8 Kriterien erfüllt (implementiert; Foundry-Smoke manuell, Doku in README) |
-| M9 | PC-sichtbares NPC-Gedächtnis | eindeutige Referenzen im Prompt; Panel-Register „Bekannte NPCs“ mit Aussehen, Wissen, Begegnungen und Quest-Links; Profil-/Quest-Daten persistiert und publik gefiltert |
+| M9 | PC-sichtbares NPC-Gedächtnis | eindeutige Referenzen im Prompt; Panel-Register „Bekannte NPCs“ mit Aussehen, Wissen, Begegnungen und Quest-Links; Profil-/Quest-Daten persistiert und publik gefiltert (umgesetzt; Foundry-Sichtprüfung manuell) |
 
 M2 und M3 sind die größten technischen Risiken und laufen bewusst früh, teilweise parallel.
 
-**Stand:** M0–M8 umgesetzt, M9 geplant. M1/M2 sind im Foundry abgenommen (Panel,
+**Stand:** M0–M9 umgesetzt. M1/M2 sind im Foundry abgenommen (Panel,
 PC-Import, server-getriggerter Check mit genau einer dnd5e-Würfelkarte,
 DM-Auswertung im Chat). M3 ist verifiziert: Ein echter Big-Pickle-Call über den
 Session-Adapter liefert ein valides Turn-JSON (`fallback: false`, 1 Versuch).
@@ -1015,11 +1015,13 @@ ohne Check, nur `hesitant` mit kanonischem SG 15/20. Die öffentliche
 Turn-Historie liegt als begrenzter Ringpuffer in `history.json`; der
 Prompt/OOC-Kontext sieht nur die letzten 6 Turns. M8 ist dokumentiert und
 durch Typecheck, Tests und Build abgesichert; die Foundry-Tavernenabnahme bleibt
-eine manuelle Checkliste in der README. **M9** ist geplant: Der SC wird im Text
+eine manuelle Checkliste in der README. **M9** ist umgesetzt: Der SC wird im Text
 immer eindeutig als „du“ bezeichnet, NPCs werden beim ersten Auftreten
 beschrieben, und ein Panel-Register „Bekannte NPCs“ bündelt Aussehen, Wissen,
-Begegnungen und Quest-Links – persistiert, aber ausschließlich mit
-öffentlichen Daten.
+Begegnungen und Quest-Links. Profile und Quests liegen in eigenen JSON-Dateien,
+überleben einen Neustart und enthalten ausschließlich öffentliche Daten; der
+Server übernimmt Vorschläge nur, wenn ihr Text in der öffentlichen Narration oder
+einem Dialog stand. Die Foundry-Sichtprüfung des Registers bleibt manuell.
 
 ---
 
