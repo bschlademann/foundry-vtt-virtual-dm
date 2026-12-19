@@ -59,7 +59,7 @@ const DEFAULT_TTS_MODEL = resolve(
   ".cache",
   "virtual-dm",
   "piper",
-  "de_DE-thorsten_emotional-medium.onnx",
+  "de_DE-kerstin-medium.onnx",
 );
 
 export interface LoadConfigOptions {
