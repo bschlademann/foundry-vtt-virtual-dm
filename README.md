@@ -72,9 +72,16 @@ Invoke-WebRequest "$base/de_DE-thorsten_emotional-medium.onnx.json" `
 ```
 
 In `.env` sind `TTS_ENGINE=piper` (Default), `TTS_MODEL` (Default: obiger Pfad),
-`PIPER_PYTHON` (Default: `python`) und `TTS_TIMEOUT_MS` (Default: `30000`)
-optional. Für ein anderes Python kann `PIPER_PYTHON` ein absoluter Pfad sein.
-`TTS_ENGINE=off` schaltet die Audio-Erzeugung auf dem Server komplett ab.
+`PIPER_PYTHON` (Default: `python`), `TTS_TIMEOUT_MS` (Default: `30000`),
+`TTS_SENTENCE_SILENCE` (Default: `0.25` Sekunden), `TTS_LENGTH_SCALE` (Default:
+`1.0`) und `TTS_MAX_CHARS` (Default: `1500`) optional. Für ein anderes Python
+kann `PIPER_PYTHON` ein absoluter Pfad sein. `TTS_ENGINE=off` schaltet die
+Audio-Erzeugung auf dem Server komplett ab.
+
+`TTS_SENTENCE_SILENCE` fügt nach `.`, `!` und `?` eine hörbare Pause ein; höhere
+Werte wirken ruhiger, `0` nimmt die Pause wieder heraus. `TTS_LENGTH_SCALE`
+über `1` verlangsamt die Stimme leicht. `TTS_MAX_CHARS` verhindert, dass eine
+Erzählung mitten im Satz in mehrere WAVs zerfällt.
 
 Danach in Foundry unter _Einstellungen → Moduleinstellungen → Virtual DM_
 **Virtual DM: Vorlesen (TTS)** aktivieren und als **TTS-Quelle** _Piper (offline,
@@ -90,8 +97,8 @@ selbst GPL.
 **Troubleshooting:** Klangen Umlaute früher wie „Tilde“ oder „Absatz“, lag das an
 Pythons `cp1252`-Stdin unter Windows. Der Helper stellt stdin, stdout und stderr
 jetzt auf UTF-8 um und wird zusätzlich mit `-X utf8` / `PYTHONUTF8=1` gestartet.
-Nach dem Update den Server neu starten. Bei einem eigenen Starter dieselben
-Flags verwenden.
+Nach dem Update oder einer Änderung der `TTS_*`-Werte den Server neu starten.
+Bei einem eigenen Starter dieselben Flags verwenden.
 
 ### Modul in Foundry installieren
 
