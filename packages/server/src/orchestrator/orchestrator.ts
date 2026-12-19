@@ -22,6 +22,7 @@ import {
 } from "../adventure/parser";
 import { RollError, type ImportedPc, type RollOutcome, type RollRequest } from "../bridge";
 import { LlmError } from "../llm/errors";
+import { extractJsonObject } from "../llm/json";
 import { buildAftermathSystemPrompt, buildOocPrompt, buildSystemPrompt } from "../llm/prompt";
 import { generateAftermath, generateTurn, type TurnGeneration } from "../llm/turn";
 import type { LlmAdapter, LlmMessage } from "../llm/types";
@@ -621,7 +622,7 @@ export function createOrchestrator(options: OrchestratorOptions): Orchestrator {
       temperature: 0.5,
     });
 
-    const answer = completion.text.trim();
+    const answer = unwrapOocAnswer(completion.text).trim();
     const text =
       answer.length === 0 ? "Der Spielleiter hat gerade keine Antwort." : answer.slice(0, 8000);
     transport.sendTo(clientId, { type: "dmAnswer", text });
@@ -947,6 +948,39 @@ function modelFailureMessage(error: unknown): string {
     }
   }
   return `Der DM konnte nicht antworten: ${messageOf(error)}`;
+}
+
+function unwrapOocAnswer(text: string): string {
+  const trimmed = text.trim();
+  if (trimmed.length === 0) {
+    return trimmed;
+  }
+
+  const looksLikeJson = trimmed.startsWith("{") || trimmed.startsWith("```");
+  if (!looksLikeJson) {
+    return trimmed;
+  }
+
+  try {
+    const parsed = extractJsonObject(trimmed) as unknown;
+    if (typeof parsed === "string") {
+      const s = parsed.trim();
+      return s.length > 0 ? s : trimmed;
+    }
+    if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+      const record = parsed as Record<string, unknown>;
+      for (const key of ["answer", "text", "response", "message", "content"]) {
+        const value = record[key];
+        if (typeof value === "string" && value.trim().length > 0) {
+          return value.trim();
+        }
+      }
+    }
+  } catch {
+    // Not valid JSON / not a JSON object; fall back to the original text.
+  }
+
+  return trimmed;
 }
 
 function messageOf(error: unknown): string {

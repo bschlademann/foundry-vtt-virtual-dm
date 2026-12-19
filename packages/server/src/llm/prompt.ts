@@ -121,6 +121,7 @@ export function buildOocPrompt(options: DmPromptOptions = {}): string {
     "",
     "ANSWER STYLE",
     `- Answer in ${outputLanguage}, plain text, concise (1-3 short paragraphs).`,
+    "- Return plain text only. Do not return JSON, YAML, code fences, or a key/value object.",
     "- Explain rules clearly and in plain language.",
     "- Only describe what the player character could plausibly know. If that is",
     "  uncertain, say so instead of inventing an answer.",

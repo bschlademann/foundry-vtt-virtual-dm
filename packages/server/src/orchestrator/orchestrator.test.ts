@@ -502,6 +502,22 @@ describe("createOrchestrator", () => {
     expect(chatMessages(recorded)).toHaveLength(0);
   });
 
+
+  it("unwraps an accidental JSON OOC answer", async () => {
+    const { orchestrator, recorded } = buildOrchestrator({
+      responses: ['{"answer":"Vorteil bedeutet zwei d20 würfeln."}'],
+    });
+
+    await orchestrator.load();
+    orchestrator.handleAction("cli_1", "@DM Wie funktioniert Vorteil?");
+    await orchestrator.idle();
+
+    const answer = recorded.find((entry) => entry.message.type === "dmAnswer")?.message;
+    expect(answer).toMatchObject({
+      type: "dmAnswer",
+      text: "Vorteil bedeutet zwei d20 würfeln.",
+    });
+  });
   it("answers OOC even without a PC or a loaded adventure", async () => {
     const { orchestrator, adapter, recorded } = buildOrchestrator({
       responses: ["Das ist eine reine Regelfrage."],
