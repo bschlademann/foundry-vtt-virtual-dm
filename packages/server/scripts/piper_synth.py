@@ -18,6 +18,11 @@ import wave
 from piper_tts import PiperVoice
 from piper_tts.config import SynthesisConfig
 
+# Piper's sentence_silence is inserted *between* sentences, never after the
+# final one. Every chat line is its own WAV, so a line ending in punctuation
+# needs a tail to give the next speaker the same pause.
+SENTENCE_END_CHARS = tuple('.!?:;…"“”‘’»«')
+
 # Node writes the JSON lines as UTF-8. On Windows Python otherwise decodes stdin
 # with cp1252: "ü" becomes "Ã¼" and espeak says "Tilde" instead of the umlaut.
 for stream in (sys.stdin, sys.stdout, sys.stderr):
@@ -60,6 +65,11 @@ def main() -> int:
             buffer = io.BytesIO()
             with wave.open(buffer, "wb") as wav_file:
                 voice.synthesize_wav(text, wav_file, syn_config=config)
+                if sentence_silence > 0 and text.endswith(SENTENCE_END_CHARS):
+                    samples = int(wav_file.getframerate() * sentence_silence)
+                    wav_file.writeframes(
+                        b"\x00" * samples * wav_file.getsampwidth() * wav_file.getnchannels()
+                    )
 
             response = {
                 "id": request_id,
