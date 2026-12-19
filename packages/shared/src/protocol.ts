@@ -8,7 +8,7 @@ import { z } from "zod";
  * module never trusts the server, so both directions are validated.
  */
 
-export const PROTOCOL_VERSION = 3 as const;
+export const PROTOCOL_VERSION = 4 as const;
 
 const versionString = z.string().min(1).max(64);
 const idString = z.string().min(1).max(128);
@@ -368,6 +368,40 @@ export const DmAnswerMessageSchema = z.object({
   text: z.string().trim().min(1).max(8000),
 });
 
+/** Public journal knowledge as shown in the panel's "Bekannte NPCs" register. */
+export const KnownNpcKnowledgeSchema = z.object({
+  text: z.string().min(1).max(1000),
+  sceneId: idString.nullable(),
+  at: z.iso.datetime(),
+  turnId: idString.nullable(),
+});
+
+export const KnownQuestLinkSchema = z.object({
+  id: idString,
+  title: labelString,
+  status: z.enum(["open", "active", "completed", "failed"]),
+});
+
+export const KnownNpcSchema = z.object({
+  id: idString,
+  name: labelString,
+  img: z.string().max(1000).nullable(),
+  appearance: z.string().max(2000),
+  aliases: z.array(z.string().min(1).max(200)).max(20),
+  firstSeenAt: z.iso.datetime().nullable(),
+  firstSeenScene: labelString.nullable(),
+  lastSeenAt: z.iso.datetime().nullable(),
+  lastSeenScene: labelString.nullable(),
+  knowledge: z.array(KnownNpcKnowledgeSchema).max(50),
+  quests: z.array(KnownQuestLinkSchema).max(50),
+});
+
+/** Sent on connect and after each turn/aftermath; public fields only. */
+export const KnownNpcsMessageSchema = z.object({
+  type: z.literal("knownNpcs"),
+  npcs: z.array(KnownNpcSchema).max(100),
+});
+
 export const ServerMessageSchema = z.discriminatedUnion("type", [
   WelcomeMessageSchema,
   PongMessageSchema,
@@ -378,6 +412,7 @@ export const ServerMessageSchema = z.discriminatedUnion("type", [
   SceneStateMessageSchema,
   DmAnswerMessageSchema,
   CheckOfferMessageSchema,
+  KnownNpcsMessageSchema,
 ]);
 
 export type WelcomeMessage = z.infer<typeof WelcomeMessageSchema>;
@@ -392,4 +427,8 @@ export type SceneNpc = z.infer<typeof SceneNpcSchema>;
 export type SceneStateMessage = z.infer<typeof SceneStateMessageSchema>;
 export type DmAnswerMessage = z.infer<typeof DmAnswerMessageSchema>;
 export type CheckOfferMessage = z.infer<typeof CheckOfferMessageSchema>;
+export type KnownNpcKnowledge = z.infer<typeof KnownNpcKnowledgeSchema>;
+export type KnownQuestLink = z.infer<typeof KnownQuestLinkSchema>;
+export type KnownNpc = z.infer<typeof KnownNpcSchema>;
+export type KnownNpcsMessage = z.infer<typeof KnownNpcsMessageSchema>;
 export type ServerMessage = z.infer<typeof ServerMessageSchema>;

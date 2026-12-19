@@ -170,6 +170,60 @@ export const NpcSchema = z
 export type Npc = z.infer<typeof NpcSchema>;
 
 /* ------------------------------------------------------------------ */
+/* PC-visible NPC journal (M9)                                         */
+/* ------------------------------------------------------------------ */
+
+/** When the PC first/last actually met an NPC. */
+export const EncounterSchema = z.object({
+  sceneId: DomainIdSchema.nullable().default(null),
+  at: isoTimestamp,
+  turnId: z.string().max(64).nullable().default(null),
+});
+
+export type Encounter = z.infer<typeof EncounterSchema>;
+
+export const NpcJournalKnowledgeSchema = z.object({
+  text: z.string().min(1).max(1000),
+  sceneId: DomainIdSchema.nullable().default(null),
+  at: isoTimestamp,
+  turnId: z.string().max(64).nullable().default(null),
+});
+
+export type NpcJournalKnowledge = z.infer<typeof NpcJournalKnowledgeSchema>;
+
+/**
+ * Public information the PC has about an NPC. Deliberately separate from
+ * `Npc` (DM state): no secrets, no OGAS goals/stakes and no hidden knowledge.
+ */
+export const NpcProfileSchema = z.object({
+  npcId: DomainIdSchema,
+  appearance: z.string().max(2000).default(""),
+  aliases: z.array(z.string().min(1).max(200)).max(20).default([]),
+  firstSeen: EncounterSchema.nullable().default(null),
+  lastSeen: EncounterSchema.nullable().default(null),
+  knowledge: z.array(NpcJournalKnowledgeSchema).max(50).default([]),
+  questIds: z.array(DomainIdSchema).max(50).default([]),
+});
+
+export type NpcProfile = z.infer<typeof NpcProfileSchema>;
+
+export const QUEST_STATUSES = ["open", "active", "completed", "failed"] as const;
+export const QuestStatusSchema = z.enum(QUEST_STATUSES);
+export type QuestStatus = z.infer<typeof QuestStatusSchema>;
+
+/** A public quest record; secret objectives belong in facts/NPC secrets. */
+export const QuestSchema = z.object({
+  id: DomainIdSchema,
+  title: z.string().min(1).max(200),
+  status: QuestStatusSchema.default("open"),
+  summary: z.string().min(1).max(2000).default(""),
+  npcIds: z.array(DomainIdSchema).max(50).default([]),
+  sceneId: DomainIdSchema.nullable().default(null),
+});
+
+export type Quest = z.infer<typeof QuestSchema>;
+
+/* ------------------------------------------------------------------ */
 /* Facts and scenes                                                    */
 /* ------------------------------------------------------------------ */
 

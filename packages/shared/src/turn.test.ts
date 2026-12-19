@@ -45,6 +45,44 @@ describe("TurnSchema", () => {
     expect(turn.scene).toBeUndefined();
   });
 
+  it("accepts public journal proposals", () => {
+    const turn = TurnSchema.parse({
+      narration: "Brok wird gesprächig.",
+      state: {
+        profiles: [
+          {
+            npcId: "brok",
+            appearance: "Kräftiger Zwerg mit rußiger Kleidung.",
+            aliases: ["der Zwerg am Wandtisch"],
+            knowledge: ["Brok bewacht die Karawane."],
+            questIds: ["q-karawane"],
+          },
+        ],
+        quests: [
+          {
+            id: "q-karawane",
+            title: "Wohin fuhr die Karawane?",
+            status: "open",
+            summary: "Das Ziel der Karawane herausfinden.",
+            npcIds: ["brok"],
+          },
+        ],
+      },
+    });
+
+    expect(turn.state?.profiles[0]?.npcId).toBe("brok");
+    expect(turn.state?.quests[0]?.status).toBe("open");
+  });
+
+  it("rejects journal proposals with unsafe ids", () => {
+    const result = TurnSchema.safeParse({
+      narration: "Test",
+      state: { profiles: [{ npcId: "../brok", appearance: "Zwerg" }] },
+    });
+
+    expect(result.success).toBe(false);
+  });
+
   it("accepts an influence proposal for social requests", () => {
     const turn = TurnSchema.parse({
       narration: "Aelin bittet Brok um Auskunft.",

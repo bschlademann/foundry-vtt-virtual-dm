@@ -4,7 +4,9 @@ import {
   CampaignSchema,
   DomainIdSchema,
   FactSchema,
+  NpcProfileSchema,
   NpcSchema,
+  QuestSchema,
   RelationshipSchema,
   SceneSchema,
 } from "./domain";
@@ -115,5 +117,39 @@ describe("FactSchema and SceneSchema", () => {
     expect(scene.presentNpcIds).toEqual([]);
     expect(scene.secrets).toEqual([]);
     expect(scene.ended).toBe(false);
+  });
+});
+
+describe("NpcProfileSchema and QuestSchema", () => {
+  it("defaults a public NPC profile", () => {
+    const profile = NpcProfileSchema.parse({ npcId: "brok" });
+
+    expect(profile).toMatchObject({
+      npcId: "brok",
+      appearance: "",
+      aliases: [],
+      firstSeen: null,
+      lastSeen: null,
+      knowledge: [],
+      questIds: [],
+    });
+  });
+
+  it("defaults a quest to open without links", () => {
+    const quest = QuestSchema.parse({ id: "q-karawane", title: "Wohin fuhr die Karawane?" });
+
+    expect(quest.status).toBe("open");
+    expect(quest.summary).toBe("");
+    expect(quest.npcIds).toEqual([]);
+    expect(quest.sceneId).toBeNull();
+  });
+
+  it("rejects invalid quest status and unsafe ids", () => {
+    expect(
+      QuestSchema.safeParse({ id: "q", title: "Test", status: "paused" }).success,
+    ).toBe(false);
+    expect(
+      NpcProfileSchema.safeParse({ npcId: "../brok", appearance: "Zwerg" }).success,
+    ).toBe(false);
   });
 });

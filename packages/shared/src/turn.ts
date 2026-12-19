@@ -1,6 +1,11 @@
 import { z } from "zod";
 
-import { DispositionSchema, KnowledgeStateSchema } from "./domain";
+import {
+  DispositionSchema,
+  DomainIdSchema,
+  KnowledgeStateSchema,
+  QuestStatusSchema,
+} from "./domain";
 import { InfluenceProposalSchema } from "./influence";
 import {
   ABILITY_LABELS_DE,
@@ -79,13 +84,39 @@ export const RelationshipChangeSchema = z.object({
 
 export type RelationshipChange = z.infer<typeof RelationshipChangeSchema>;
 
+/** Model-proposed, server-filtered public journal updates (M9). */
+export const ProfileProposalSchema = z.object({
+  npcId: DomainIdSchema,
+  appearance: z.string().max(2000).optional(),
+  aliases: z.array(z.string().min(1).max(200)).max(20).optional(),
+  knowledge: z.array(z.string().min(1).max(1000)).max(20).optional(),
+  questIds: z.array(DomainIdSchema).max(50).optional(),
+});
+
+export type ProfileProposal = z.infer<typeof ProfileProposalSchema>;
+
+export const QuestProposalSchema = z.object({
+  id: DomainIdSchema,
+  title: z.string().min(1).max(200),
+  status: QuestStatusSchema.optional(),
+  summary: z.string().min(1).max(2000).optional(),
+  npcIds: z.array(DomainIdSchema).max(50).optional(),
+  sceneId: DomainIdSchema.nullable().optional(),
+});
+
+export type QuestProposal = z.infer<typeof QuestProposalSchema>;
+
 export const TurnStateSchema = z.object({
   affinity: z.array(AffinityChangeSchema).max(20).default([]),
   knowledge: z.array(KnowledgeChangeSchema).max(20).default([]),
   relationships: z.array(RelationshipChangeSchema).max(20).default([]),
+  profiles: z.array(ProfileProposalSchema).max(20).default([]),
+  quests: z.array(QuestProposalSchema).max(20).default([]),
 });
 
 export type TurnState = z.infer<typeof TurnStateSchema>;
+/** Raw proposals may omit arrays; Zod fills the defaults during parsing. */
+export type TurnStateInput = z.input<typeof TurnStateSchema>;
 
 export const TurnSceneSchema = z.object({
   ended: z.boolean().optional(),
