@@ -6,10 +6,14 @@ import {
   type Fact,
   type KnowledgeChange,
   type Npc,
+  type NpcProfile,
+  type Quest,
   type RelationshipChange,
   type Scene,
-  type TurnState,
+  type TurnStateInput,
 } from "@virtual-dm/shared";
+
+import { applyJournal, type JournalContext, type JournalResult } from "./journal";
 
 export interface AppliedState {
   affinity: AffinityChange[];
@@ -21,6 +25,8 @@ export interface ApplyStateResult {
   /** NPCs that were mutated in place (same objects) and should be persisted. */
   changedNpcIds: string[];
   applied: AppliedState;
+  /** PC-visible journal changes (M9), already applied in place. */
+  journal: JournalResult;
   warnings: string[];
 }
 
@@ -30,6 +36,12 @@ export interface ApplyStateContext {
   /** Resolved PC domain id (e.g. "pc-ActorX"); used to validate `toId`. */
   pcId: string;
   scene: Scene;
+  /** Public journal state and the public text a proposal may draw from. */
+  profiles?: NpcProfile[];
+  quests?: Quest[];
+  publicText?: string;
+  turnId?: string;
+  now?: () => Date;
 }
 
 interface NpcIndex {
@@ -45,12 +57,23 @@ interface NpcIndex {
  * break the turn or corrupt state. Values are clamped to schema/domain ranges.
  */
 export function applyTurnState(
-  proposed: TurnState | null | undefined,
+  proposed: TurnStateInput | null | undefined,
   context: ApplyStateContext,
 ): ApplyStateResult {
+  const journalContext: JournalContext = {
+    npcs: context.npcs,
+    profiles: context.profiles ?? [],
+    quests: context.quests ?? [],
+    scene: context.scene,
+    publicText: context.publicText ?? "",
+    turnId: context.turnId ?? "turn-test",
+    now: context.now ?? (() => new Date()),
+  };
+
   const result: ApplyStateResult = {
     changedNpcIds: [],
     applied: { affinity: [], knowledge: [], relationships: [] },
+    journal: applyJournal(proposed, journalContext),
     warnings: [],
   };
   if (proposed == null) {
@@ -89,6 +112,7 @@ export function applyTurnState(
   }
 
   result.changedNpcIds = [...changed];
+  result.warnings.push(...result.journal.warnings);
   return result;
 }
 

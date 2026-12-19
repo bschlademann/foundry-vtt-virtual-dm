@@ -1,6 +1,6 @@
 import { readFile } from "node:fs/promises";
 
-import type { PcSheet } from "@virtual-dm/shared";
+import type { NpcProfile, PcSheet, Quest } from "@virtual-dm/shared";
 import { describe, expect, it } from "vitest";
 
 import { parseAdventure, resolvePcReferences } from "../adventure/parser";
@@ -77,6 +77,51 @@ describe("buildTurnBriefing", () => {
     expect(briefing).toContain("Hat die Karawane verraten.");
     expect(briefing).toContain("# Player action");
     expect(briefing).toContain("Ich setze mich zu Brok.");
+  });
+
+  it("adds public journal notes without DM-only details", async () => {
+    const { adventure, scene, npcs } = await tavern();
+    const at = "2026-12-19T18:12:00Z";
+    const profiles: NpcProfile[] = [
+      {
+        npcId: "brok",
+        appearance: "Kräftiger Zwerg mit wettergegerbtem Gesicht.",
+        aliases: ["der Zwerg am Wandtisch"],
+        firstSeen: { sceneId: "taverne", at, turnId: "turn_1" },
+        lastSeen: { sceneId: "taverne", at, turnId: "turn_1" },
+        knowledge: [{ text: "Brok bewacht die Karawane.", sceneId: "taverne", at, turnId: "turn_1" }],
+        questIds: ["q-karawane"],
+      },
+    ];
+    const quests: Quest[] = [
+      {
+        id: "q-karawane",
+        title: "Wohin fuhr die Karawane?",
+        status: "active",
+        summary: "Öffentlich bekannt.",
+        npcIds: ["brok"],
+        sceneId: "taverne",
+      },
+    ];
+
+    const briefing = buildTurnBriefing({
+      campaignTitle: adventure.meta.title,
+      scene,
+      npcs,
+      facts: collectSceneFacts(npcs, adventure.facts),
+      pcId: PC_ID,
+      pc: PC_SHEET,
+      history: [],
+      action: "Ich begrüße Brok.",
+      opening: false,
+      profiles,
+      quests,
+    });
+
+    expect(briefing).toContain("# What the PC already knows");
+    expect(briefing).toContain("Appearance: Kräftiger Zwerg mit wettergegerbtem Gesicht.");
+    expect(briefing).toContain("Linked quests: Wohin fuhr die Karawane? (active)");
+    expect(briefing).not.toContain("Öffentlich bekannt.");
   });
 
   it("asks for an opening without a player action", async () => {

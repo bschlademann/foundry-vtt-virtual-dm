@@ -7,6 +7,8 @@ import {
   type ChatDelivery,
   type Fact,
   type Npc,
+  type NpcProfile,
+  type Quest,
   type RollMode,
   type Scene,
   type SceneNpc,
@@ -43,6 +45,7 @@ import {
   type AcceptedTurn,
 } from "./turn";
 import { applyTurnState } from "./state";
+import { buildKnownNpcs, touchEncounters } from "./journal";
 
 const HISTORY_WINDOW = 6;
 const HISTORY_PERSIST_LIMIT = 20;
@@ -69,6 +72,11 @@ export interface OrchestratorOptions {
   /** Load persisted NPCs/facts to overlay on the parsed adventure (M7). */
   listNpcs?(): Promise<Npc[]>;
   listFacts?(): Promise<Fact[]>;
+  /** PC-visible NPC journal and quests (M9). */
+  listProfiles?(): Promise<NpcProfile[]>;
+  saveProfile?(profile: NpcProfile): Promise<unknown>;
+  listQuests?(): Promise<Quest[]>;
+  saveQuest?(quest: Quest): Promise<unknown>;
   /** Persist/load compact public turn history (ring buffer). */
   readHistory?(): Promise<unknown>;
   saveHistory?(entries: unknown[]): Promise<unknown>;
@@ -200,6 +208,20 @@ export function createOrchestrator(options: OrchestratorOptions): Orchestrator {
     }
   };
 
+  const loadJournal = async (): Promise<{ profiles: NpcProfile[]; quests: Quest[] }> => {
+    const [profiles, quests] = await Promise.all([
+      options.listProfiles?.().catch((error) => {
+        logger.warn("Could not load NPC profiles; starting fresh", error);
+        return [] as NpcProfile[];
+      }) ?? Promise.resolve([]),
+      options.listQuests?.().catch((error) => {
+        logger.warn("Could not load quests; starting fresh", error);
+        return [] as Quest[];
+      }) ?? Promise.resolve([]),
+    ]);
+    return { profiles, quests };
+  };
+
   const persistNpcs = async (npcs: Npc[]): Promise<void> => {
     if (options.saveNpc === undefined || npcs.length === 0) {
       return;
@@ -209,6 +231,31 @@ export function createOrchestrator(options: OrchestratorOptions): Orchestrator {
         await options.saveNpc(npc);
       } catch (error) {
         logger.warn(`Could not persist NPC "${npc.id}"`, error);
+      }
+    }
+  };
+
+  const persistJournal = async (profiles: NpcProfile[], profileIds: string[], quests: Quest[], questIds: string[]): Promise<void> => {
+    if (options.saveProfile) {
+      for (const id of profileIds) {
+        const profile = profiles.find((candidate) => candidate.npcId === id);
+        if (!profile) continue;
+        try {
+          await options.saveProfile(profile);
+        } catch (error) {
+          logger.warn(`Could not persist NPC profile "${id}"`, error);
+        }
+      }
+    }
+    if (options.saveQuest) {
+      for (const id of questIds) {
+        const quest = quests.find((candidate) => candidate.id === id);
+        if (!quest) continue;
+        try {
+          await options.saveQuest(quest);
+        } catch (error) {
+          logger.warn(`Could not persist quest "${id}"`, error);
+        }
       }
     }
   };
@@ -277,9 +324,22 @@ export function createOrchestrator(options: OrchestratorOptions): Orchestrator {
     const message = buildSceneState();
     if (clientId === undefined) {
       transport.broadcast(message);
+      void sendKnownNpcs();
       return;
     }
     transport.sendTo(clientId, message);
+    void sendKnownNpcs(clientId);
+  };
+
+  let journalProfiles: NpcProfile[] = [];
+  let journalQuests: Quest[] = [];
+
+  const sendKnownNpcs = async (clientId?: string): Promise<void> => {
+    const current = readState();
+    if (current.status !== "ready") return;
+    const message = buildKnownNpcs(current.adventure.npcs, journalProfiles, journalQuests, current.adventure.scenes);
+    if (clientId === undefined) transport.broadcast(message);
+    else transport.sendTo(clientId, message);
   };
 
   const load = async (): Promise<void> => {
@@ -340,10 +400,13 @@ export function createOrchestrator(options: OrchestratorOptions): Orchestrator {
       state = { status: "ready", adventure: merged, sceneId: merged.meta.start };
       history = await loadHistory();
       historyPcId = null;
+      const journal = await loadJournal();
+      journalProfiles = journal.profiles;
+      journalQuests = journal.quests;
       logger.info(
         `Loaded adventure "${merged.meta.title}" ` +
           `(${merged.scenes.length} scenes, ${merged.npcs.length} NPCs, ` +
-          `${merged.facts.length} facts, ${merged.warnings.length} warnings, ${history.length} history entries)`,
+          `${merged.facts.length} facts, ${merged.warnings.length} warnings, ${history.length} history entries, ${journalProfiles.length} profiles, ${journalQuests.length} quests)`,
       );
     } catch (error) {
       state = {
@@ -494,6 +557,7 @@ export function createOrchestrator(options: OrchestratorOptions): Orchestrator {
 
     const actionText = opening ? null : (intent?.text ?? null);
     const facts = collectSceneFacts(npcs, adventure.facts);
+    const turnId = `turn_${randomUUID()}`;
 
     const briefing = buildTurnBriefing({
       campaignTitle: adventure.meta.title,
@@ -509,6 +573,8 @@ export function createOrchestrator(options: OrchestratorOptions): Orchestrator {
           ? null
           : { targetNames: speech.targets.map((npc) => npc.name), text: speech.text },
       opening,
+      profiles: journalProfiles,
+      quests: journalQuests,
     });
 
     if (opening) {
@@ -554,11 +620,17 @@ export function createOrchestrator(options: OrchestratorOptions): Orchestrator {
         clientId,
       );
     }
+    const publicText = [accepted.narration, ...accepted.dialogue.map((line) => line.text)].join(" ");
     const stateResult = applyTurnState(generation.turn.state, {
       npcs,
       facts,
       pcId,
       scene,
+      profiles: journalProfiles,
+      quests: journalQuests,
+      publicText,
+      turnId,
+      now: () => new Date(),
     });
     for (const warning of stateResult.warnings) {
       logger.warn(warning);
@@ -583,6 +655,30 @@ export function createOrchestrator(options: OrchestratorOptions): Orchestrator {
         npcIds: stateResult.changedNpcIds,
       });
     }
+
+    const touchedProfileIds = touchEncounters(
+      npcs,
+      journalProfiles,
+      scene,
+      turnId,
+      () => new Date(),
+    );
+    const journal = stateResult.journal;
+    await persistJournal(
+      journalProfiles,
+      [...new Set([...touchedProfileIds, ...journal.changedProfileIds])],
+      journalQuests,
+      journal.changedQuestIds,
+    );
+    if (journal.changes.length > 0) {
+      await appendLog({
+        type: "journalApplied",
+        clientId,
+        sceneId: scene.id,
+        turnId,
+        changes: journal.changes,
+      });
+    }
     if (generation.turn.scene != null) {
       logger.info("Model proposed scene changes; applying them is M7 work.");
     }
@@ -604,6 +700,7 @@ export function createOrchestrator(options: OrchestratorOptions): Orchestrator {
     };
     history = [...history, historyEntry].slice(-HISTORY_WINDOW);
     await persistHistory();
+    await sendKnownNpcs();
 
     if (accepted.check !== null) {
       offerCheck(clientId, accepted.check, historyEntry, scene.id);
@@ -658,6 +755,8 @@ export function createOrchestrator(options: OrchestratorOptions): Orchestrator {
       pc: pc?.sheet ?? null,
       history,
       question,
+      profiles: journalProfiles,
+      quests: journalQuests,
     });
 
     const completion = await adapter.complete({
@@ -740,6 +839,8 @@ export function createOrchestrator(options: OrchestratorOptions): Orchestrator {
         total: outcome.total,
         modifier: outcome.modifier,
       },
+      profiles: journalProfiles,
+      quests: journalQuests,
     });
 
     let generation;
@@ -793,6 +894,7 @@ export function createOrchestrator(options: OrchestratorOptions): Orchestrator {
     };
     history = [...history, aftermathEntry].slice(-HISTORY_WINDOW);
     await persistHistory();
+    await sendKnownNpcs();
 
     await appendLog({
       type: "aftermath",

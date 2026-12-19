@@ -4,7 +4,9 @@ import {
   SKILL_LABELS_DE,
   type Fact,
   type Npc,
+  type NpcProfile,
   type PcSheet,
+  type Quest,
   type RollMode,
   type Scene,
 } from "@virtual-dm/shared";
@@ -43,6 +45,9 @@ export interface TurnBriefing {
   /** Addressed statement, or null for a normal action. */
   speech?: TurnSpeech | null;
   opening: boolean;
+  /** Public NPC journal; never DM-only state. */
+  profiles?: NpcProfile[];
+  quests?: Quest[];
 }
 
 /** The public slice used for an out-of-character answer. */
@@ -54,6 +59,9 @@ export interface OocBriefing {
   /** Public recent turns (narration/dialogue/outcomes) for context; no secrets. */
   history: TurnHistoryEntry[];
   question: string;
+  /** Public NPC journal; never DM-only state. */
+  profiles?: NpcProfile[];
+  quests?: Quest[];
 }
 
 /** The rolled check the second pass has to narrate. */
@@ -79,6 +87,9 @@ export interface AftermathBriefing {
   /** The turn whose check was just resolved; its narration is the setup. */
   setup: TurnHistoryEntry;
   check: AftermathCheck;
+  /** Public NPC journal; never DM-only state. */
+  profiles?: NpcProfile[];
+  quests?: Quest[];
 }
 
 const HISTORY_WINDOW = 6;
@@ -136,6 +147,8 @@ export function buildTurnBriefing(briefing: TurnBriefing): string {
     lines.push(...describeNpc(npc, pc.name, pcId, facts));
   }
   lines.push("");
+
+  appendPublicJournal(lines, briefing.profiles ?? [], briefing.quests ?? []);
 
   lines.push("# Player character");
   appendPc(lines, pc, pcId);
@@ -205,6 +218,8 @@ export function buildAftermathBriefing(briefing: AftermathBriefing): string {
     lines.push(...describeNpc(npc, pc.name, pcId, facts));
   }
   lines.push("");
+
+  appendPublicJournal(lines, briefing.profiles ?? [], briefing.quests ?? []);
 
   lines.push("# Player character");
   appendPc(lines, pc, pcId);
@@ -290,6 +305,8 @@ export function buildOocBriefing(briefing: OocBriefing): string {
     }
   }
 
+  appendPublicJournal(lines, briefing.profiles ?? [], briefing.quests ?? []);
+
   if (pc !== null) {
     lines.push("# Player character");
     appendPc(lines, pc, null);
@@ -306,6 +323,44 @@ export function buildOocBriefing(briefing: OocBriefing): string {
   lines.push(question);
 
   return lines.join("\n").trim();
+}
+
+/** Public-only PC notes. Never include DM-only NPC state or secrets here. */
+function appendPublicJournal(lines: string[], profiles: NpcProfile[], quests: Quest[]): void {
+  const relevant = profiles.filter(
+    (profile) =>
+      profile.appearance.length > 0 ||
+      profile.aliases.length > 0 ||
+      profile.knowledge.length > 0 ||
+      profile.questIds.length > 0,
+  );
+  if (relevant.length === 0) {
+    return;
+  }
+
+  const questById = new Map(quests.map((quest) => [quest.id, quest]));
+  lines.push("# What the PC already knows");
+  for (const profile of relevant) {
+    lines.push(`## NPC ${profile.npcId}`);
+    if (profile.appearance.length > 0) {
+      lines.push(`Appearance: ${clip(profile.appearance, 300)}`);
+    }
+    if (profile.aliases.length > 0) {
+      lines.push(`Also called: ${profile.aliases.slice(0, 10).map((alias) => clip(alias, 100)).join(", ")}`);
+    }
+    for (const entry of profile.knowledge.slice(-10)) {
+      lines.push(`- ${clip(entry.text, 300)}`);
+    }
+    const links = profile.questIds
+      .slice(0, 10)
+      .map((id) => questById.get(id))
+      .filter((quest): quest is Quest => quest !== undefined)
+      .map((quest) => `${quest.title} (${quest.status})`);
+    if (links.length > 0) {
+      lines.push(`Linked quests: ${links.join(" · ")}`);
+    }
+    lines.push("");
+  }
 }
 
 function appendPc(lines: string[], pc: PcSheet, pcId: string | null): void {
@@ -407,9 +462,7 @@ function signed(value: number): string {
   return value >= 0 ? `+${value}` : String(value);
 }
 
-function clip(value: string): string {
+function clip(value: string, limit = HISTORY_TEXT_LIMIT): string {
   const singleLine = value.replace(/\s+/g, " ").trim();
-  return singleLine.length > HISTORY_TEXT_LIMIT
-    ? `${singleLine.slice(0, HISTORY_TEXT_LIMIT - 1)}…`
-    : singleLine;
+  return singleLine.length > limit ? `${singleLine.slice(0, limit - 1)}…` : singleLine;
 }

@@ -193,6 +193,13 @@ describe("orchestrator integration", () => {
     expect(opening.messages[1]).toMatchObject({ speaker: { alias: "Brok" } });
     expect(opening.messages[1]?.content).toContain("Was willst du hier?");
 
+    const known = await wire.waitFor(
+      "knownNpcs",
+      (message) => message.npcs.length > 0,
+    );
+    expect(known.npcs.map((npc) => npc.id)).toEqual(["brok", "mara", "vael"]);
+    expect(known.npcs.every((npc) => npc.firstSeenAt !== null)).toBe(true);
+
     wire.send({ type: "playerAction", text: "Ich baue mich vor Brok auf." });
 
     const offer = await wire.waitFor("checkOffer");
