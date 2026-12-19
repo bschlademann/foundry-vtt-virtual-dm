@@ -79,9 +79,11 @@ kann `PIPER_PYTHON` ein absoluter Pfad sein. `TTS_ENGINE=off` schaltet die
 Audio-Erzeugung auf dem Server komplett ab.
 
 `TTS_SENTENCE_SILENCE` fügt nach `.`, `!` und `?` eine hörbare Pause ein; höhere
-Werte wirken ruhiger, `0` nimmt die Pause wieder heraus. `TTS_LENGTH_SCALE`
-über `1` verlangsamt die Stimme leicht. `TTS_MAX_CHARS` verhindert, dass eine
-Erzählung mitten im Satz in mehrere WAVs zerfällt.
+Werte wirken ruhiger, `0` nimmt die Pause wieder heraus. Die Pause steht auch am
+Ende einer Chat-Zeile, damit der Übergang zum nächsten Sprecher nicht ohne
+Zäsur passiert. `TTS_LENGTH_SCALE` über `1` verlangsamt die Stimme leicht.
+`TTS_MAX_CHARS` verhindert, dass eine Erzählung mitten im Satz in mehrere WAVs
+zerfällt.
 
 Danach in Foundry unter _Einstellungen → Moduleinstellungen → Virtual DM_
 **Virtual DM: Vorlesen (TTS)** aktivieren und als **TTS-Quelle** _Piper (offline,
