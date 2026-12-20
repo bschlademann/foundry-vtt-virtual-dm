@@ -45,7 +45,7 @@ import {
   type AcceptedTurn,
 } from "./turn";
 import { applyTurnState } from "./state";
-import { buildKnownNpcs, touchEncounters } from "./journal";
+import { buildKnownNpcs, completeQuestsFromKnownFacts, touchEncounters } from "./journal";
 
 const HISTORY_WINDOW = 6;
 const HISTORY_PERSIST_LIMIT = 20;
@@ -77,6 +77,9 @@ export interface OrchestratorOptions {
   saveProfile?(profile: NpcProfile): Promise<unknown>;
   listQuests?(): Promise<Quest[]>;
   saveQuest?(quest: Quest): Promise<unknown>;
+  /** Persist/load campaign meta (current scene). */
+  getCampaign?(): Promise<{ currentSceneId: string | null } | null>;
+  saveCurrentSceneId?(sceneId: string): Promise<unknown>;
   /** Persist/load compact public turn history (ring buffer). */
   readHistory?(): Promise<unknown>;
   saveHistory?(entries: unknown[]): Promise<unknown>;
@@ -93,6 +96,8 @@ export interface Orchestrator {
   handleAction(clientId: string, text: string): void;
   /** Apply the player's choice from a `checkOffer`. */
   handleCheckDecision(clientId: string, message: CheckDecisionMessage): void;
+  /** Drop pending check offers for a disconnected client. */
+  cancelOffersForClient(clientId: string): number;
   /** Send the current scene + present NPCs to one client or to everyone. */
   sendSceneState(clientId?: string): void;
   /** Wait for in-flight turns (tests and graceful shutdown). */
@@ -342,6 +347,30 @@ export function createOrchestrator(options: OrchestratorOptions): Orchestrator {
     else transport.sendTo(clientId, message);
   };
 
+  const advanceScene = async (
+    clientId: string,
+    loaded: ReadyState,
+    endedSceneId: string,
+  ): Promise<void> => {
+    const index = loaded.adventure.scenes.findIndex((scene) => scene.id === endedSceneId);
+    const nextScene = index >= 0 ? loaded.adventure.scenes[index + 1] : undefined;
+    if (!nextScene) {
+      notice("Die Szene ist beendet. Es gibt keine nächste Szene.", clientId);
+      await appendLog({ type: "sceneEnded", clientId, sceneId: endedSceneId, nextSceneId: null });
+      return;
+    }
+
+    state = { ...loaded, sceneId: nextScene.id };
+    try {
+      await options.saveCurrentSceneId?.(nextScene.id);
+    } catch (error) {
+      logger.warn(`Could not persist current scene "${nextScene.id}"`, error);
+    }
+    await appendLog({ type: "sceneTransition", clientId, fromSceneId: endedSceneId, toSceneId: nextScene.id });
+    notice(`Szene beendet. Nächste Szene: ${nextScene.name}.`, clientId);
+    sendSceneState();
+  };
+
   const load = async (): Promise<void> => {
     let markdown: string | null;
     try {
@@ -397,7 +426,20 @@ export function createOrchestrator(options: OrchestratorOptions): Orchestrator {
         logger.warn("Could not load persisted NPC/fact state; using adventure.md defaults", error);
       }
 
-      state = { status: "ready", adventure: merged, sceneId: merged.meta.start };
+      let sceneId = merged.meta.start;
+      try {
+        const campaign = await options.getCampaign?.();
+        const persisted = campaign?.currentSceneId ?? null;
+        if (persisted && merged.scenes.some((scene) => scene.id === persisted)) {
+          sceneId = persisted;
+        } else if (persisted) {
+          logger.warn(`Persisted currentSceneId "${persisted}" is unknown; falling back to start scene.`);
+        }
+      } catch (error) {
+        logger.warn("Could not load campaign scene state; falling back to start scene", error);
+      }
+
+      state = { status: "ready", adventure: merged, sceneId };
       history = await loadHistory();
       historyPcId = null;
       const journal = await loadJournal();
@@ -679,10 +721,6 @@ export function createOrchestrator(options: OrchestratorOptions): Orchestrator {
         changes: journal.changes,
       });
     }
-    if (generation.turn.scene != null) {
-      logger.info("Model proposed scene changes; applying them is M7 work.");
-    }
-
     postDeliveries(buildTurnDeliveries(accepted));
 
     const historyKind: TurnHistoryEntry["kind"] = opening
@@ -700,10 +738,24 @@ export function createOrchestrator(options: OrchestratorOptions): Orchestrator {
     };
     history = [...history, historyEntry].slice(-HISTORY_WINDOW);
     await persistHistory();
+
+    const completedQuestIds = completeQuestsFromKnownFacts(journalQuests, npcs);
+    if (completedQuestIds.length > 0) {
+      await persistJournal(journalProfiles, [], journalQuests, completedQuestIds);
+      await appendLog({
+        type: "questsCompleted",
+        clientId,
+        sceneId: scene.id,
+        questIds: completedQuestIds,
+      });
+    }
+
     await sendKnownNpcs();
 
     if (accepted.check !== null) {
       offerCheck(clientId, accepted.check, historyEntry, scene.id);
+    } else if (generation.turn.scene?.ended === true) {
+      await advanceScene(clientId, loaded, scene.id);
     }
 
     await appendLog({
@@ -1017,12 +1069,13 @@ export function createOrchestrator(options: OrchestratorOptions): Orchestrator {
         return;
       }
 
-      cancelOffers(clientId, "Neue Eingabe – offenes Check-Angebot verworfen.");
-
       if (parsed.kind === "dm") {
         start(clientId, () => answerOoc(clientId, parsed.text));
         return;
       }
+
+      cancelOffers(clientId, "Neue Eingabe – offenes Check-Angebot verworfen.");
+
       if (parsed.kind === "speech") {
         start(clientId, () =>
           turn(
@@ -1037,6 +1090,10 @@ export function createOrchestrator(options: OrchestratorOptions): Orchestrator {
     },
 
     handleCheckDecision,
+
+    cancelOffersForClient(clientId) {
+      return cancelOffers(clientId, null);
+    },
 
     async idle() {
       await Promise.allSettled([...running]);

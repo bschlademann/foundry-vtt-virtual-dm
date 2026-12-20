@@ -297,6 +297,103 @@ describe("createOrchestrator", () => {
     );
   });
 
+  it("keeps an open check offer when asking the DM out of character", async () => {
+    const { orchestrator, adapter, recorded, rolls } = buildOrchestrator({
+      responses: [
+        {
+          narration: "Brok verschränkt die Arme.",
+          dialogue: [],
+          check: { type: "skill", skill: "itm", dc: 15, reason: "Drohen" },
+        },
+        "Vorteil bedeutet, du würfelst zweimal.",
+        { narration: "Brok schluckt.", dialogue: [] },
+      ],
+    });
+
+    await orchestrator.load();
+    orchestrator.handleAction("cli_1", "Ich drohe.");
+    await orchestrator.idle();
+
+    const offer = recorded.find((entry) => entry.message.type === "checkOffer")?.message;
+    expect(offer?.type).toBe("checkOffer");
+
+    orchestrator.handleAction("cli_1", "@DM Wie funktioniert Vorteil?");
+    await orchestrator.idle();
+
+    expect(notices(recorded).join(" ")).not.toContain("Check-Angebot verworfen");
+    expect(recorded.filter((entry) => entry.message.type === "dmAnswer")).toHaveLength(1);
+
+    orchestrator.handleCheckDecision("cli_1", {
+      type: "checkDecision",
+      requestId: offer?.type === "checkOffer" ? offer.requestId : "",
+      choice: "normal",
+    });
+    await orchestrator.idle();
+
+    expect(rolls).toHaveLength(1);
+    expect(adapter.calls).toHaveLength(3);
+  });
+
+  it("clears pending check offers when a client disconnects", async () => {
+    const { orchestrator, recorded, rolls } = buildOrchestrator({
+      responses: [
+        {
+          narration: "Die Menge hält den Atem an.",
+          dialogue: [],
+          check: { type: "skill", skill: "itm", dc: 14, reason: "Drohen" },
+        },
+      ],
+    });
+
+    await orchestrator.load();
+    orchestrator.handleAction("cli_1", "Ich drohe.");
+    await orchestrator.idle();
+
+    const offer = recorded.find((entry) => entry.message.type === "checkOffer")?.message;
+    expect(orchestrator.cancelOffersForClient("cli_1")).toBe(1);
+
+    orchestrator.handleCheckDecision("cli_1", {
+      type: "checkDecision",
+      requestId: offer?.type === "checkOffer" ? offer.requestId : "",
+      choice: "normal",
+    });
+    await orchestrator.idle();
+
+    expect(rolls).toEqual([]);
+    expect(notices(recorded).join(" ")).toContain("nicht mehr gültig");
+  });
+
+  it("cancels an open check offer when a new action is submitted", async () => {
+    const { orchestrator, recorded, rolls } = buildOrchestrator({
+      responses: [
+        {
+          narration: "Brok knurrt.",
+          dialogue: [],
+          check: { type: "skill", skill: "itm", dc: 14, reason: "Drohen" },
+        },
+        { narration: "Du setzt dich.", dialogue: [] },
+      ],
+    });
+
+    await orchestrator.load();
+    orchestrator.handleAction("cli_1", "Ich drohe.");
+    await orchestrator.idle();
+    const offer = recorded.find((entry) => entry.message.type === "checkOffer")?.message;
+
+    orchestrator.handleAction("cli_1", "Ich setze mich hin.");
+    await orchestrator.idle();
+
+    expect(notices(recorded).join(" ")).toContain("Neue Eingabe – offenes Check-Angebot verworfen.");
+    orchestrator.handleCheckDecision("cli_1", {
+      type: "checkDecision",
+      requestId: offer?.type === "checkOffer" ? offer.requestId : "",
+      choice: "normal",
+    });
+    await orchestrator.idle();
+
+    expect(rolls).toEqual([]);
+  });
+
   it("keeps the dice result when the aftermath pass fails without inventing consequences", async () => {
     const { orchestrator, recorded, logs } = buildOrchestrator({
       responses: [
@@ -645,6 +742,84 @@ describe("createOrchestrator", () => {
       title: expect.stringContaining("Taverne"),
     });
     expect(states[0]?.presentNpcs.map((npc) => npc.id)).toEqual(["brok", "mara", "vael"]);
+  });
+
+  it("applies scene.ended by advancing to the next scene and persisting it", async () => {
+    const adventure = `---
+format: virtual-dm-adventure
+version: 1
+title: Test
+system: dnd5e
+language: de
+start: s1
+---
+
+# Szene Eins
+
+\`\`\`yaml
+type: scene
+id: s1
+location: "Taverne"
+present: [wirt]
+\`\`\`
+
+Kurze Szene.
+
+## NPC: Wirt
+
+\`\`\`yaml
+type: npc
+id: wirt
+\`\`\`
+
+Ein freundlicher Wirt.
+
+# Szene Zwei
+
+\`\`\`yaml
+type: scene
+id: s2
+location: "Markt"
+present: [haendler]
+\`\`\`
+
+Naechste Szene.
+
+## NPC: Haendler
+
+\`\`\`yaml
+type: npc
+id: haendler
+\`\`\`
+
+Ein Haendler.
+`;
+    const { transport, recorded } = createTransport();
+    const logs: Record<string, unknown>[] = [];
+    let currentSceneId = "s1";
+    const orchestrator = createOrchestrator({
+      adapter: createMockAdapter({
+        responses: [{ narration: "Die Szene endet.", dialogue: [], scene: { ended: true } }],
+      }),
+      transport,
+      getPc: () => IMPORTED_PC,
+      requestRoll: async () => { throw new Error("no roll"); },
+      readAdventure: () => Promise.resolve(adventure),
+      appendLog: (entry) => { logs.push(entry); return Promise.resolve(); },
+      getCampaign: () => Promise.resolve({ currentSceneId }),
+      saveCurrentSceneId: async (sceneId) => { currentSceneId = sceneId; },
+      logger: silentLogger,
+    });
+
+    await orchestrator.load();
+    orchestrator.handleAction("cli_1", "ich gehe");
+    await orchestrator.idle();
+
+    expect(currentSceneId).toBe("s2");
+    expect(logs.some((entry) => entry.type === "sceneTransition" && entry.toSceneId === "s2")).toBe(true);
+    expect(notices(recorded).join(" ")).toContain("Nächste Szene");
+    const states = recorded.flatMap((entry) => entry.message.type === "sceneState" ? [entry.message] : []);
+    expect(states.at(-1)).toMatchObject({ sceneId: "s2" });
   });
 });
 

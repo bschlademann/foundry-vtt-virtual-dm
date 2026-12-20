@@ -88,6 +88,12 @@ const orchestrator = createOrchestrator({
   saveProfile: (profile) => store.saveProfile(profile),
   listQuests: () => store.listQuests(),
   saveQuest: (quest) => store.saveQuest(quest),
+  getCampaign: () => store.getCampaign(),
+  saveCurrentSceneId: async (sceneId) => {
+    const campaign = await store.getCampaign();
+    if (campaign === null) return;
+    await store.saveCampaign({ ...campaign, currentSceneId: sceneId });
+  },
   readHistory: () => store.readHistory(),
   saveHistory: (entries) => store.saveHistory(entries),
   logger,
@@ -117,6 +123,7 @@ hub.onMessage((client, message) => {
 });
 hub.onDisconnect((client) => {
   bridge.onDisconnect(client.id);
+  orchestrator.cancelOffersForClient(client.id);
 });
 
 await orchestrator.load();
