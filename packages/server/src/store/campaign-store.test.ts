@@ -115,6 +115,7 @@ const quest: Quest = {
   summary: "Das Ziel der Karawane herausfinden.",
   npcIds: ["brok"],
   sceneId: "taverne",
+  targetFactId: null,
 };
 
 const temporaryDirectories: string[] = [];

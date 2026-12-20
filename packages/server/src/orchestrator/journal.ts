@@ -100,6 +100,24 @@ export function touchEncounters(
   return changed;
 }
 
+/** Mark quests completed when their target fact is publicly known by a present NPC. */
+export function completeQuestsFromKnownFacts(quests: Quest[], npcs: Npc[]): string[] {
+  const knownFactIds = new Set(
+    npcs.flatMap((npc) =>
+      npc.knowledge.filter((entry) => entry.state === "knows").map((entry) => entry.factId),
+    ),
+  );
+  const changed: string[] = [];
+  for (const quest of quests) {
+    if (quest.status === "completed" || quest.status === "failed") continue;
+    if (quest.targetFactId && knownFactIds.has(quest.targetFactId)) {
+      quest.status = "completed";
+      changed.push(quest.id);
+    }
+  }
+  return changed;
+}
+
 /** Build the panel message from public profiles only. */
 export function buildKnownNpcs(
   npcs: Npc[],
@@ -172,6 +190,8 @@ function applyQuestProposals(
     const sceneId = proposal.sceneId === context.scene.id ? context.scene.id : null;
     const existing = context.quests.find((quest) => quest.id === proposal.id);
     const status = proposal.status ?? existing?.status ?? "open";
+    const targetFactId =
+      proposal.targetFactId !== undefined ? proposal.targetFactId : (existing?.targetFactId ?? null);
 
     if (existing === undefined) {
       const summary =
@@ -186,6 +206,7 @@ function applyQuestProposals(
         summary,
         npcIds,
         sceneId,
+        targetFactId,
       });
       context.quests.push(quest);
       result.changedQuestIds.push(quest.id);
@@ -218,6 +239,10 @@ function applyQuestProposals(
     if (sceneId !== null && existing.sceneId !== sceneId) {
       existing.sceneId = sceneId;
       fields.push("sceneId");
+    }
+    if (proposal.targetFactId !== undefined && existing.targetFactId !== targetFactId) {
+      existing.targetFactId = targetFactId;
+      fields.push("targetFactId");
     }
     const mergedNpcIds = unique([...existing.npcIds, ...npcIds], 50);
     if (!sameValues(existing.npcIds, mergedNpcIds)) {

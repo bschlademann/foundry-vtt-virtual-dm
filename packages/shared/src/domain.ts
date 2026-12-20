@@ -219,6 +219,8 @@ export const QuestSchema = z.object({
   summary: z.string().min(1).max(2000).default(""),
   npcIds: z.array(DomainIdSchema).max(50).default([]),
   sceneId: DomainIdSchema.nullable().default(null),
+  /** Optional fact that completes this quest when it becomes publicly known. */
+  targetFactId: DomainIdSchema.nullable().default(null),
 });
 
 export type Quest = z.infer<typeof QuestSchema>;

@@ -1,7 +1,7 @@
 import type { Npc, NpcProfile, Quest, Scene } from "@virtual-dm/shared";
 import { describe, expect, it } from "vitest";
 
-import { applyJournal, buildKnownNpcs, touchEncounters } from "./journal";
+import { applyJournal, buildKnownNpcs, completeQuestsFromKnownFacts, touchEncounters } from "./journal";
 
 const now = () => new Date("2026-12-19T18:20:00.000Z");
 const turnId = "turn_test";
@@ -99,6 +99,7 @@ describe("applyJournal", () => {
         summary: "",
         npcIds: [],
         sceneId: null,
+        targetFactId: null,
       },
     ];
     const result = applyJournal(
@@ -177,6 +178,7 @@ describe("buildKnownNpcs", () => {
         summary: "Öffentlich",
         npcIds: ["brok"],
         sceneId: "taverne",
+        targetFactId: null,
       },
     ];
 
@@ -192,5 +194,25 @@ describe("buildKnownNpcs", () => {
     });
     expect(JSON.stringify(message)).not.toContain("Hat die Karawane selbst verraten");
     expect(JSON.stringify(message)).not.toContain("Vael ist ein Spitzel");
+  });
+});
+
+
+describe("completeQuestsFromKnownFacts", () => {
+  it("completes a quest when its target fact is publicly known", () => {
+    const quests: Quest[] = [
+      { id: "q1", title: "Finde Ziel", status: "active", summary: "", npcIds: [], sceneId: null, targetFactId: "f1" },
+      { id: "q2", title: "Andere", status: "active", summary: "", npcIds: [], sceneId: null, targetFactId: "f2" },
+    ];
+    const npcs: Npc[] = [{
+      ...npc,
+      knowledge: [{ npcId: "brok", factId: "f1", state: "knows" }],
+    }];
+
+    const changed = completeQuestsFromKnownFacts(quests, npcs);
+
+    expect(changed).toEqual(["q1"]);
+    expect(quests[0]?.status).toBe("completed");
+    expect(quests[1]?.status).toBe("active");
   });
 });

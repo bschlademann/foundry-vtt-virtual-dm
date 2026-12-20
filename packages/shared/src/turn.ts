@@ -102,6 +102,7 @@ export const QuestProposalSchema = z.object({
   summary: z.string().min(1).max(2000).optional(),
   npcIds: z.array(DomainIdSchema).max(50).optional(),
   sceneId: DomainIdSchema.nullable().optional(),
+  targetFactId: DomainIdSchema.nullable().optional(),
 });
 
 export type QuestProposal = z.infer<typeof QuestProposalSchema>;

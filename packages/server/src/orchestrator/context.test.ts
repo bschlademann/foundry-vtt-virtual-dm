@@ -101,6 +101,7 @@ describe("buildTurnBriefing", () => {
         summary: "Öffentlich bekannt.",
         npcIds: ["brok"],
         sceneId: "taverne",
+        targetFactId: null,
       },
     ];
 
