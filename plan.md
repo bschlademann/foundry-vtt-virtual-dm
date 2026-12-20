@@ -481,6 +481,25 @@ Der Mini-Parser nutzt `gray-matter` für Frontmatter und einen einfachen Scanner
 9. `version` ermöglicht Migrationen.
 10. Der Parser ist Foundry-unabhängig und wird gegen die Taverne getestet.
 
+### 5.3 Generik und Import
+
+- Parser, Store und Orchestrator enthalten keine inhaltlich fest verdrahteten
+  Abenteuerdetails (keine festen NPC-/Szenen-/Fakt-IDs eines konkreten
+  Abenteuers). Sie arbeiten formatbasiert nach 5.1/5.2 und lesen Daten aus dem
+  konfigurierten `CAMPAIGN_DIR`.
+- Ein neues Abenteuer wird als eigener Kampagnenordner
+  (`campaigns/<slug>/campaign.json` + `adventure.md`, optional persistierte
+  State-Dateien) angelegt und über `CAMPAIGN_DIR` geladen. Der Import ist damit
+  nicht auf „Flüsterwald/Taverne“ festgelegt, sondern auf das dokumentierte
+  Format.
+- Konkrete Tavernendetails („Zum Grünen Drachen“, Brok/Mara/Vael usw.) gehören
+  nur in Beispieldaten, Fixtures, Seed-Skripte und Tests (z. B.
+  `packages/server/src/adventure/fixtures/taverne.md`,
+  `packages/server/src/scripts/seed-tavern.ts`), nicht in Parser-/Store-/
+  Orchestrator-Laufzeitcode.
+- Der Config-Default `CAMPAIGN_DIR=./campaigns/fluesterwald` ist nur ein
+  Beispiel-Default und muss für andere Abenteuer überschrieben werden.
+
 ---
 
 ## 6. Turn-Loop
