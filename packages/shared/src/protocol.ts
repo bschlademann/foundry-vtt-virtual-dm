@@ -143,6 +143,8 @@ export type PcSheet = z.infer<typeof PcSheetSchema>;
 export const ClientInfoSchema = z.object({
   name: versionString,
   version: versionString,
+  /** Stable Foundry user id; lets private notes survive a WebSocket reconnect. */
+  playerId: versionString.optional(),
   foundryVersion: versionString.optional(),
   systemId: versionString.optional(),
   systemVersion: versionString.optional(),
@@ -249,6 +251,13 @@ export const CheckErrorMessageSchema = z.object({
   message: z.string().min(1).max(500),
 });
 
+/** Player edits their own private note for a known NPC (stored in profile). */
+export const UpdateNpcNoteMessageSchema = z.object({
+  type: z.literal("updateNpcNote"),
+  npcId: idString,
+  note: z.string().max(4000),
+});
+
 export const ClientMessageSchema = z.discriminatedUnion("type", [
   HelloMessageSchema,
   PingMessageSchema,
@@ -259,6 +268,7 @@ export const ClientMessageSchema = z.discriminatedUnion("type", [
   CheckDecisionMessageSchema,
   CheckResultMessageSchema,
   CheckErrorMessageSchema,
+  UpdateNpcNoteMessageSchema,
 ]);
 
 export type ClientMessage = z.infer<typeof ClientMessageSchema>;
@@ -398,10 +408,19 @@ export const KnownQuestLinkSchema = z.object({
   status: z.enum(["open", "active", "completed", "failed"]),
 });
 
+export const KnownNpcRelationSchema = z.object({
+  targetNpcId: idString,
+  targetName: labelString,
+  label: z.string().min(1).max(200),
+  attitude: z.enum(["friendly", "neutral", "hostile", "suspicious", "unknown"]),
+});
+
 export const KnownNpcSchema = z.object({
   id: idString,
   name: labelString,
   img: z.string().max(1000).nullable(),
+  /** Public occupation/role (may be empty for stubs). */
+  occupation: z.string().max(200),
   appearance: z.string().max(2000),
   aliases: z.array(z.string().min(1).max(200)).max(20),
   firstSeenAt: z.iso.datetime().nullable(),
@@ -410,6 +429,11 @@ export const KnownNpcSchema = z.object({
   lastSeenScene: labelString.nullable(),
   knowledge: z.array(KnownNpcKnowledgeSchema).max(50),
   quests: z.array(KnownQuestLinkSchema).max(50),
+  relations: z.array(KnownNpcRelationSchema).max(50),
+  /** Private note for the receiving client only; empty in public broadcasts. */
+  playerNote: z.string().max(4000).default(""),
+  /** True when NPC is only known by mention/relation, not met in scene. */
+  isStub: z.boolean(),
 });
 
 /** Sent on connect and after each turn/aftermath; public fields only. */
@@ -447,6 +471,8 @@ export type TtsAudioMessage = z.infer<typeof TtsAudioMessageSchema>;
 export type CheckOfferMessage = z.infer<typeof CheckOfferMessageSchema>;
 export type KnownNpcKnowledge = z.infer<typeof KnownNpcKnowledgeSchema>;
 export type KnownQuestLink = z.infer<typeof KnownQuestLinkSchema>;
+export type KnownNpcRelation = z.infer<typeof KnownNpcRelationSchema>;
 export type KnownNpc = z.infer<typeof KnownNpcSchema>;
 export type KnownNpcsMessage = z.infer<typeof KnownNpcsMessageSchema>;
+export type UpdateNpcNoteMessage = z.infer<typeof UpdateNpcNoteMessageSchema>;
 export type ServerMessage = z.infer<typeof ServerMessageSchema>;

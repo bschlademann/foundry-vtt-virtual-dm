@@ -84,13 +84,26 @@ export const RelationshipChangeSchema = z.object({
 
 export type RelationshipChange = z.infer<typeof RelationshipChangeSchema>;
 
+export const RelationProposalSchema = z.object({
+  targetNpcId: DomainIdSchema,
+  /** Public name of target if it is not known yet (server may create stub). */
+  targetName: z.string().max(200).optional(),
+  label: z.string().min(1).max(200),
+  attitude: z.enum(["friendly", "neutral", "hostile", "suspicious", "unknown"]).optional(),
+});
+
+export type RelationProposal = z.infer<typeof RelationProposalSchema>;
+
 /** Model-proposed, server-filtered public journal updates (M9). */
 export const ProfileProposalSchema = z.object({
   npcId: DomainIdSchema,
+  name: z.string().max(200).optional(),
+  occupation: z.string().max(200).optional(),
   appearance: z.string().max(2000).optional(),
   aliases: z.array(z.string().min(1).max(200)).max(20).optional(),
   knowledge: z.array(z.string().min(1).max(1000)).max(20).optional(),
   questIds: z.array(DomainIdSchema).max(50).optional(),
+  relations: z.array(RelationProposalSchema).max(10).optional(),
 });
 
 export type ProfileProposal = z.infer<typeof ProfileProposalSchema>;
@@ -107,12 +120,21 @@ export const QuestProposalSchema = z.object({
 
 export type QuestProposal = z.infer<typeof QuestProposalSchema>;
 
+/** Model-proposed beat progress; the server only accepts valid `manual` beats. */
+export const BeatProposalSchema = z.object({
+  id: DomainIdSchema,
+  reached: z.literal(true),
+});
+
+export type BeatProposal = z.infer<typeof BeatProposalSchema>;
+
 export const TurnStateSchema = z.object({
   affinity: z.array(AffinityChangeSchema).max(20).default([]),
   knowledge: z.array(KnowledgeChangeSchema).max(20).default([]),
   relationships: z.array(RelationshipChangeSchema).max(20).default([]),
   profiles: z.array(ProfileProposalSchema).max(20).default([]),
   quests: z.array(QuestProposalSchema).max(20).default([]),
+  beats: z.array(BeatProposalSchema).max(20).default([]),
 });
 
 export type TurnState = z.infer<typeof TurnStateSchema>;

@@ -31,6 +31,18 @@ const isoTimestamp = z.iso.datetime();
 /* Campaign                                                            */
 /* ------------------------------------------------------------------ */
 
+export const SceneBeatProgressSchema = z.object({
+  sceneId: DomainIdSchema,
+  reachedBeatIds: z.array(DomainIdSchema).max(50).default([]),
+  /** Facts that became publicly established in this scene. */
+  establishedFactIds: z.array(DomainIdSchema).max(50).default([]),
+  /** Player turns since the last newly reached required beat (or scene entry). */
+  turnsSinceProgress: z.number().int().min(0).max(10_000).default(0),
+  updatedAt: isoTimestamp.optional(),
+});
+
+export type SceneBeatProgress = z.infer<typeof SceneBeatProgressSchema>;
+
 export const CampaignSchema = z.object({
   schemaVersion: z.literal(CAMPAIGN_SCHEMA_VERSION).default(CAMPAIGN_SCHEMA_VERSION),
   id: DomainIdSchema,
@@ -39,6 +51,7 @@ export const CampaignSchema = z.object({
   systemVersion: z.string().min(1).max(50).default("5.x"),
   foundryVersion: z.string().min(1).max(50).default("14.371"),
   currentSceneId: DomainIdSchema.nullable().default(null),
+  beatProgress: z.array(SceneBeatProgressSchema).max(200).default([]),
   createdAt: isoTimestamp,
 });
 
@@ -191,21 +204,63 @@ export const NpcJournalKnowledgeSchema = z.object({
 
 export type NpcJournalKnowledge = z.infer<typeof NpcJournalKnowledgeSchema>;
 
+export const NpcPublicRelationSchema = z.object({
+  /** Target NPC id (may refer to a stub profile if not fully known). */
+  targetNpcId: DomainIdSchema,
+  /** Publicly known relationship label, e.g. "Bruder", "misstraut". */
+  label: z.string().min(1).max(200),
+  /** Optional public disposition/valence. */
+  attitude: z.enum(["friendly", "neutral", "hostile", "suspicious", "unknown"]).default("unknown"),
+  sceneId: DomainIdSchema.nullable().default(null),
+  at: isoTimestamp,
+  turnId: z.string().max(64).nullable().default(null),
+});
+
+export type NpcPublicRelation = z.infer<typeof NpcPublicRelationSchema>;
+
 /**
  * Public information the PC has about an NPC. Deliberately separate from
  * `Npc` (DM state): no secrets, no OGAS goals/stakes and no hidden knowledge.
  */
 export const NpcProfileSchema = z.object({
   npcId: DomainIdSchema,
+  /** Public display name (needed for stub profiles created from mentions). */
+  name: z.string().max(200).default(""),
+  /** Public role/occupation shown in panel; only from public text. */
+  occupation: z.string().max(200).default(""),
   appearance: z.string().max(2000).default(""),
   aliases: z.array(z.string().min(1).max(200)).max(20).default([]),
   firstSeen: EncounterSchema.nullable().default(null),
   lastSeen: EncounterSchema.nullable().default(null),
   knowledge: z.array(NpcJournalKnowledgeSchema).max(50).default([]),
   questIds: z.array(DomainIdSchema).max(50).default([]),
+  /** Publicly known relations to other known/stub NPCs. */
+  relations: z.array(NpcPublicRelationSchema).max(50).default([]),
 });
 
 export type NpcProfile = z.infer<typeof NpcProfileSchema>;
+
+/**
+ * Player-private notes are deliberately NOT part of `NpcProfile`: they are not
+ * public journal data, not DM truth and never enter a model prompt. They are
+ * keyed by the Foundry player id so notes survive reconnects and cannot leak
+ * to another player.
+ */
+export const PlayerNoteRecordSchema = z.object({
+  ownerId: z.string().min(1).max(128),
+  npcId: DomainIdSchema,
+  note: z.string().max(4000),
+  updatedAt: isoTimestamp,
+});
+
+export type PlayerNoteRecord = z.infer<typeof PlayerNoteRecordSchema>;
+
+export const PlayerNotesFileSchema = z.object({
+  schemaVersion: z.literal(1).default(1),
+  records: z.array(PlayerNoteRecordSchema).max(1000).default([]),
+});
+
+export type PlayerNotesFile = z.infer<typeof PlayerNotesFileSchema>;
 
 export const QUEST_STATUSES = ["open", "active", "completed", "failed"] as const;
 export const QuestStatusSchema = z.enum(QUEST_STATUSES);
@@ -238,6 +293,43 @@ export const FactSchema = z.object({
 
 export type Fact = z.infer<typeof FactSchema>;
 
+export const BeatTriggerSchema = z.discriminatedUnion("type", [
+  z.object({
+    type: z.literal("scene_entered"),
+  }),
+  z.object({
+    type: z.literal("fact_known"),
+    factId: DomainIdSchema,
+  }),
+  z.object({
+    type: z.literal("player_action"),
+    /** Any of these phrases (case-insensitive) establishes the beat. */
+    phrases: z.array(z.string().min(1).max(200)).min(1).max(20),
+  }),
+  z.object({
+    type: z.literal("manual"),
+  }),
+]);
+
+export type BeatTrigger = z.infer<typeof BeatTriggerSchema>;
+
+export const SceneBeatSchema = z.object({
+  id: DomainIdSchema,
+  summary: z.string().min(1).max(500),
+  required: z.boolean().default(true),
+  trigger: BeatTriggerSchema,
+  /** Fact ids that may be revealed/established only after this beat is reached. */
+  unlockFactIds: z.array(DomainIdSchema).max(50).default([]),
+  /** After this many player turns without a newly reached required beat, nudge the DM. */
+  stallTurns: z.number().int().min(1).max(20).nullable().default(null),
+  /** Spoiler-safe NPC initiative used when the beat stalls. */
+  stallNpcAction: z.string().max(1000).default(""),
+  /** Optional NPC who should perform the stall initiative. */
+  stallNpcId: DomainIdSchema.nullable().default(null),
+});
+
+export type SceneBeat = z.infer<typeof SceneBeatSchema>;
+
 export const SceneSchema = z.object({
   id: DomainIdSchema,
   name: z.string().min(1).max(200),
@@ -247,6 +339,7 @@ export const SceneSchema = z.object({
   description: z.string().max(20_000).default(""),
   presentNpcIds: z.array(DomainIdSchema).max(100).default([]),
   secrets: z.array(z.string().min(1).max(2000)).max(100).default([]),
+  beats: z.array(SceneBeatSchema).max(20).default([]),
   ended: z.boolean().default(false),
 });
 

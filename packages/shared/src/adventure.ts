@@ -50,6 +50,30 @@ export const AdventureRelationshipSchema = z.object({
 
 export type AdventureRelationship = z.infer<typeof AdventureRelationshipSchema>;
 
+const AdventureBeatTriggerSchema = z.discriminatedUnion("type", [
+  z.object({ type: z.literal("scene_entered") }),
+  z.object({ type: z.literal("fact_known"), factId: DomainIdSchema }),
+  z.object({
+    type: z.literal("player_action"),
+    /** Any of these phrases (case-insensitive) establishes the beat. */
+    phrases: z.array(z.string().min(1).max(200)).min(1).max(20),
+  }),
+  z.object({ type: z.literal("manual") }),
+]);
+
+export const AdventureBeatSchema = z.object({
+  id: DomainIdSchema,
+  summary: z.string().min(1).max(500),
+  required: z.boolean().default(true),
+  trigger: AdventureBeatTriggerSchema,
+  unlockFacts: z.array(DomainIdSchema).max(50).default([]),
+  stallTurns: z.number().int().min(1).max(20).nullable().optional(),
+  stallNpcAction: z.string().max(1000).optional(),
+  stallNpcId: DomainIdSchema.nullable().optional(),
+});
+
+export type AdventureBeat = z.infer<typeof AdventureBeatSchema>;
+
 export const AdventureSceneYamlSchema = z.object({
   type: z.literal("scene"),
   id: DomainIdSchema,
@@ -59,6 +83,7 @@ export const AdventureSceneYamlSchema = z.object({
   mood: z.string().max(1000).default(""),
   present: z.array(DomainIdSchema).max(100).default([]),
   secrets: z.array(z.string().min(1).max(2000)).max(100).default([]),
+  beats: z.array(AdventureBeatSchema).max(20).default([]),
 });
 
 export type AdventureSceneYaml = z.infer<typeof AdventureSceneYamlSchema>;
