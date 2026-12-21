@@ -1248,3 +1248,202 @@ Adjudikator.
 Zuerst Schritt 1 + 2 ohne Protokolländerung (sofortiger Nutzen). Schritt 3 und
 die Vorteil-Korrektur gemeinsam mit dem für §16 Stufe 2/3 ohnehin nötigen
 Protokoll-Bump 6.
+
+---
+
+## 18. NPC-Tab: öffentliche Beziehungen und Stub-Einträge
+
+### Ziel
+
+- Der NPC-Tab zeigt nicht nur Erscheinung/Wissen/Quests, sondern auch
+  **öffentlich bekannte Beziehungen** zu anderen NPCs.
+- Wird öffentlich bekannt, dass NPC X NPC Y mag/nicht mag/misstraut usw. und Y
+  ist dem Spieler noch nicht begegnet, wird für Y trotzdem ein
+  **Stub-Eintrag** im NPC-Tab angelegt. Der Stub enthält nur den Namen und die
+  bekannte Beziehung/Erwähnung, aber keine erfundenen Details.
+
+### Datenmodell (public-only)
+
+- `NpcProfile` (`packages/shared/src/domain.ts`) um öffentliche Beziehungen
+  erweitern, z. B. `relations: [{ toNpcId, label, at?, turnId? }]` (Default
+  `[]`, begrenzt). `label` ist ein kurzer öffentlicher Text.
+- `TurnState`/Profile-Proposal (`packages/shared/src/turn.ts`) um relation-
+  Vorschläge erweitern.
+- `KnownNpc`/`KnownNpcsMessage` (`packages/shared/src/protocol.ts`) um
+  namen-aufgelöste Beziehungen erweitern, damit das Panel keine Secrets/IDs
+  interpretieren muss.
+
+### Server-Regeln
+
+- Nur Relationen übernehmen, deren Quelle im Kontext vorhanden ist, deren Ziel
+  eine echte Adventure-NPC-ID ist und deren `label` im öffentlichen
+  Narrations-/Dialogtext vorkommt (gleiche Public-Only-Validierung wie beim
+  Journal).
+- Bei akzeptierter Relation Quell-Profil sicherstellen; fehlt das Ziel-Profil,
+  als **Stub** anlegen (`npcId` gesetzt, kein `firstSeen`/`lastSeen`, keine
+  erfundenen Felder). Stub erscheint im Tab als „nur erwähnt / noch nicht
+  getroffen“.
+- Dedupe/Merge über `toNpcId` + normalisierten `label`; Limits/Warnungen wie bei
+  Knowledge/Aliases.
+- Keine automatische Veröffentlichung geheimer `Npc.relationships`/OGAS/Goals/
+  Stakes; nur explizit öffentlich etablierte Journal-Relationen.
+
+### UI
+
+- NPC-Detail zeigt „Beziehungen (bekannt)“ mit Einträgen wie
+  `Richard Schnellfall: misstraut ihm`.
+- Stub-Einträge sind sichtbar, aber klar als noch nicht getroffen markiert.
+- Zusätzlich **eigene Notizen** pro NPC: Textfeld im NPC-Detail („Meine Notizen“),
+  lokal/serverseitig gespeichert, nur für den Spieler/Panel (kein Prompt-Input,
+  kein Einfluss auf DM-Entscheidungen). Notizen bleiben beim Reload erhalten.
+- Optional kleines Add-on: öffentlicher Beruf/kurze öffentliche Beschreibung im
+  Detail, damit Einleitungsinfos nicht nur im Chat stehen.
+
+### Eigene Notizen (Design)
+
+- Daten: eigene `player-notes.json` mit `ownerId`/`npcId`/`note`; **nicht** in
+  `NpcProfile`, nicht in Prompts und nicht in DM-Wissen. Der `ownerId` ist die
+  stabile Foundry-User-ID, damit Notizen einen Reconnect überleben.
+- Protokoll: neue Client->Server-Nachricht `updateNpcNote` mit `npcId` + `text`;
+  der Server ergänzt den Besitzer aus dem authentifizierten Client (nicht aus
+  dem Payload), validiert Länge/ID und antwortet mit einem gezielten
+  `knownNpcs` nur an diesen Client. Kein LLM-Aufruf.
+- Öffentliche `knownNpcs`-Broadcasts enthalten immer `playerNote: ""`; nur der
+  Besitzer bekommt seine Notizen in einer personalisierten Nachricht.
+- Panel: Textarea + explizites „Notiz speichern“; die Notiz bleibt beim Reload
+  erhalten.
+- Sicherheit/Scope: Notizen sind Spieler-Text (untrusted), werden nur im Panel
+  angezeigt und nicht in Prompts/Turn-Kontext übernommen.
+
+### Verifikation
+
+- Tests: öffentliche Relation wird übernommen; unbekanntes Ziel erzeugt Stub;
+  nicht-öffentlicher Text wird verworfen; Dedupe/Limit greifen.
+- Tests: Notiz speichern/laden, Längenlimit, unbekannte NPC-ID wird abgelehnt.
+- `pnpm typecheck && pnpm test && pnpm build`.
+- Foundry-Abnahme: nach „X mag Y nicht“ erscheint Relation bei X; Y erscheint
+  als Stub ohne erfundene Details; eigene Notiz bleibt nach Reload erhalten;
+  keine DM-Geheimnisse im Tab.
+
+---
+
+## 19. NPC-Wissen, Geheimnisse und Plot-Progression
+
+### Problem (generelles Muster)
+
+- Wenn Szenenziele, Fakten oder NPC-Wissen die Auflösung bereits vorab enthalten,
+  kann das Modell geschützte Informationen zu früh ausspielen. Der Spieler bekommt
+  dann keinen klaren Ermittlungs-/Handlungs-Trigger und der Plot verliert Spannung.
+- Beispiel Schnellfall-Playtest: `objective` nannte den Diebstahl bereits
+  explizit, mehrere NPCs hatten den Diebstahl-Fakt statisch als `knows`, und
+  Evelyn enthüllte Safe/Testament/Umschlag/Code im Dialog, obwohl der Spieler dem
+  Geräusch nicht nachgegangen war. Korrekt wäre: erst dem Geräusch nachgehen /
+  Szene untersuchen, dann wird der Diebstahl-Fakt etabliert.
+
+### Grundregel: drei Wissensebenen trennen
+
+Gilt für alle Abenteuer/Genres (Mysterium, Dungeon, soziale Intrige, Reise usw.).
+
+1. **Weltfakt / Geheimnis** (`Fact`, `scene.secrets`, NPC-`secrets`): existiert in
+   der Welt. Ein Geheimnis/Fakt ist nicht automatisch bekannt oder aussprechbar.
+2. **NPC-Wissen** (`Npc.knowledge`, State `knows/suspects/believes_wrong/ignores`):
+   was ein bestimmter NPC wirklich weiß, vermutet oder falsch glaubt. „Ein
+   Geheimnis betrifft einen NPC“ ist nicht dasselbe wie „der NPC weiß es“.
+   Täterwissen, Beobachtung, Gerücht und Unwissen sind getrennt zu modellieren.
+3. **PC/öffentliches Wissen** (`NpcProfile.knowledge`/Journal): was im Spiel
+   öffentlich etabliert wurde und im Panel erscheinen darf.
+
+Diese Ebenen dürfen nicht vermischt werden. NPCs handeln nur auf Basis ihres
+eigenen Wissens (2) und dessen, was in der Szene öffentlich geworden ist (3).
+Das Panel zeigt nur (3), nie ungefilterte Geheimnisse aus (1)/(2).
+
+### Statisches Wissen (Abenteuer-Definition)
+
+- Statisches Startwissen wird pro NPC explizit im Abenteuer festgelegt und ist
+  **rollen-, beziehungs-, orts- und motivationsabhängig**: Was würde diese Person
+  zu diesem Zeitpunkt plausibel wissen, vermuten oder nicht wissen?
+- Autor-/Generator-Check pro relevantem Fakt: für jeden NPC bewusst entscheiden
+  `knows` / `suspects` / `believes_wrong` / `ignores` oder keinen Eintrag.
+- Beispiele (übertragbar):
+  - Goblin-Wache vor einer Tür kennt evtl. nur den Wachauftrag, aber nicht
+    Auftraggeber, Inhalt oder Hintergründe; ob sie mehr weiß (und sagen darf),
+    hängt von Beziehung/Status zum Boss ab.
+  - Loyaler Vertrauter weiß mehr als ein missachteter Bote.
+  - Täter/Insider kennt Täterwissen; Umstehende kennen nur Beobachtungen
+    (Geräusch, nasser Ärmel, fehlende Person), nicht die Auflösung.
+- Schnellfall-Beispiel: Claire kennt Versteck/Täterwissen; Sofia/Jules haben nur
+  Beobachtungen; andere zunächst nur Knall/Evelyns Anspannung. Der Diebstahl-Fakt
+  wird nicht global vorab als bekannt verteilt.
+
+### Dynamisches Wissen (während der Handlung)
+
+- Wenn ein Ereignis passiert, wird NPC-Wissen gezielt ergänzt/aktualisiert
+  (bestehender `state.knowledge`-Pfad), z. B. „Tür wurde aufgebrochen“,
+  „jemand wurde beim Verstecken gesehen“, „Alarm wurde ausgelöst“.
+- Nur NPCs, die das Ereignis wahrnehmen, glaubwürdig informiert werden oder es
+  selbst verursacht haben, erhalten den Eintrag. Keine globale Rundum-Enthüllung
+  ohne Szenengrund.
+- Ab dem Update verhalten sich betroffene NPCs konsistent zu ihrem neuen Wissen.
+- Public Journal (`NpcProfile.knowledge`) bleibt ein separater, öffentlicher Pfad
+  (nur aus öffentlichem Text). NPC-internes Wissen bleibt DM-intern, bis es
+  tatsächlich öffentlich wird.
+
+### Ziele, Trigger und geschützte Enthüllungen
+
+- Szenen-`objective` ist handlungsorientiert zu formulieren („Finde heraus, was
+  passiert ist / was den Alarm ausgelöst hat / warum X nervös ist“), nicht
+  lösungsspoilernd („wer X gestohlen/getötet/verraten hat“), solange der
+  auslösende Beat nicht erreicht ist.
+- Geschützte Enthüllungen (Täter, Versteck, geheimer Raum, Verrat, echter Auftrag
+  etc.) benötigen einen klaren Trigger: Spielerhandlung/Untersuchung, Beobachtung,
+  Konfrontation oder definierte NPC-Initiative.
+- NPCs dürfen Hinweise geben, die zum Trigger führen, aber nicht die geschützte
+  Auflösung vorwegnehmen.
+
+### Plotpoints / Beats (damit der Plot nicht stehen bleibt)
+
+Szenen brauchen explizite, maschinenlesbare Fortschritts-Beats zusätzlich zur
+Prosa. Das ist genre-agnostisch.
+
+- **Daten (Adventure-Format, pro Szene):** `beats`/`plotPoints` mit z. B.
+  - `id`, `required`, `summary` (intern)
+  - `trigger`: `player_action` | `fact_known` | `scene_entered` | `manual`/`model`
+  - `unlocks`/`unlockFacts`/`revealAllowed` (welche Infos danach zulässig sind)
+  - `stallTurns` + `stallNpcAction` (vordefinierte, kleine NPC-Initiative)
+- **Runtime:** Beat-Status pro Szene tracken (`open/reached`). `reached` wird
+  deterministisch aus Signalen abgeleitet, wo möglich (Fakt öffentlich bekannt,
+  Szene/Ort gewechselt, definierte Aktion). Modell kann Erreichen nur vorschlagen;
+  Server validiert gegen erlaubte Trigger.
+- **Stall-Handling:** Wenn seit N Turns kein required Beat erreicht wurde, injiziert
+  der Server die definierte NPC-Initiative in den Prompt. Die Initiative darf nur
+  zum nächsten Gate führen (Hinweis geben, Ortwechsel anregen, Frage stellen,
+  Tür öffnen lassen), **nicht** die geschützte Endauflösung liefern.
+- **Beispiel Schnellfall:**
+  - Beat 1 (required): Geräusch/Safe untersuchen. Danach darf „Safe offen,
+    Testament/Umschlag fehlt“ etabliert werden.
+  - Beat 2: erste konkrete Spur/Alibi-Widerspruch wird öffentlich.
+  - Beat 3: Konfrontation/Wahrheit. Stall nach 2-3 Turns in Beat 1: Evelyn bittet
+    Phine, mit nach oben zu kommen (kein Täterhinweis).
+
+### Prompt-/Kontextregeln
+
+- Prompt erhält nur: Szene-öffentliche Beschreibung, NPC-eigenes Wissen
+  (gefiltert), bereits öffentliche PC-Journal-Einträge, aktuellen Beat-Status und
+  ggf. Stall-Hinweis.
+- Explizite Regel: Keine Enthüllung von Geheimnissen/Fakten, deren Trigger/Beat
+  nicht erreicht ist; keine globalen Wissens-Sprünge.
+- Bei Stall: „Führe diese NPC-Initiative aus“ statt freie Erfindung.
+- Prüfbar machen: Model-Output, der geschützte Fakten vor Beat-Erreichen nennt,
+  wird als Design-/Promptfehler behandelt (später optional Validator/Warnung).
+
+### Verifikation
+
+- Generisch: Ein geschützter Fakt wird erst nach dem definierten Trigger
+  öffentlich/NPC-wirksam; nur betroffene NPCs erhalten dynamische Wissensupdates.
+- Schnellfall: Start ohne Safe-/Testaments-Enthüllung; nach Untersuchung oben
+  wird der Diebstahl-Fakt korrekt etabliert; Stall führt zu „mit nach oben
+  kommen“, nicht zur Täterauflösung.
+- Unit-Tests: Beat-Trigger/Fortschritt, Stall-Detector, Wissensupdates nur für
+  betroffene NPCs, keine globale Leakage.
+- Playtest: Nach N ergebnislosen Turns schiebt ein NPC den nächsten Beat an,
+  ohne das zentrale Geheimnis aufzulösen.
