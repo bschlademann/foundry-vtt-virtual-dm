@@ -32,6 +32,7 @@ const scene: Scene = {
   description: "",
   presentNpcIds: ["brok"],
   secrets: [],
+  beats: [],
   ended: false,
 };
 
@@ -106,16 +107,33 @@ describe("applyTurnState", () => {
     expect(npc.relationships[0]!.history.length).toBeGreaterThan(0);
   });
 
-  it("updates and adds knowledge", () => {
+  it("updates knowledge for publicly established facts", () => {
     const npc = makeNpc({
       knowledge: [{ npcId: "brok", factId: "karawane-ziel", state: "suspects" }],
     });
     const result = applyTurnState(
       { affinity: [], knowledge: [{ npcId: "brok", factId: "karawane-ziel", state: "knows" }], relationships: [] },
-      { npcs: [npc], facts, pcId: "pc-aelin", scene },
+      {
+        npcs: [npc],
+        facts,
+        pcId: "pc-aelin",
+        scene,
+        publicFactIds: new Set(["karawane-ziel"]),
+      },
     );
     expect(npc.knowledge[0]!.state).toBe("knows");
     expect(result.applied.knowledge).toHaveLength(1);
+  });
+
+  it("does not expose non-public world facts as NPC knowledge", () => {
+    const npc = makeNpc();
+    const result = applyTurnState(
+      { affinity: [], knowledge: [{ npcId: "brok", factId: "karawane-ziel", state: "knows" }], relationships: [] },
+      { npcs: [npc], facts, pcId: "pc-aelin", scene },
+    );
+    expect(npc.knowledge).toHaveLength(0);
+    expect(result.applied.knowledge).toHaveLength(0);
+    expect(result.warnings.join(" ")).toContain("not publicly established");
   });
 
   it("caps delta per turn to +/-3", () => {

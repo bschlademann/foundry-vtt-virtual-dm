@@ -10,6 +10,8 @@ import {
   type TurnStateInput,
 } from "@virtual-dm/shared";
 
+import { containsProtectedTexts } from "./beats";
+
 /**
  * Server-owned, PC-visible journal (M9).
  *
@@ -25,6 +27,8 @@ export interface JournalContext {
   scene: Scene;
   /** Narration plus spoken lines of the accepted turn. */
   publicText: string;
+  /** Texts whose facts are gated by an unreached beat; never journal these. */
+  protectedFactTexts?: string[];
   turnId: string;
   now: () => Date;
 }
@@ -58,14 +62,15 @@ export function applyJournal(
   if (proposed == null) {
     return result;
   }
+  const protectedTexts = context.protectedFactTexts ?? [];
 
   const presentIds = new Set(
     context.scene.presentNpcIds.filter((id) => context.npcs.some((npc) => npc.id === id)),
   );
 
   // Quests first: a profile may link a quest created in this very turn.
-  applyQuestProposals(proposed.quests ?? [], context, presentIds, result);
-  applyProfileProposals(proposed.profiles ?? [], context, presentIds, result);
+  applyQuestProposals(proposed.quests ?? [], context, presentIds, protectedTexts, result);
+  applyProfileProposals(proposed.profiles ?? [], context, presentIds, protectedTexts, result);
   return result;
 }
 
@@ -100,13 +105,13 @@ export function touchEncounters(
   return changed;
 }
 
-/** Mark quests completed when their target fact is publicly known by a present NPC. */
-export function completeQuestsFromKnownFacts(quests: Quest[], npcs: Npc[]): string[] {
-  const knownFactIds = new Set(
-    npcs.flatMap((npc) =>
-      npc.knowledge.filter((entry) => entry.state === "knows").map((entry) => entry.factId),
-    ),
-  );
+/** Mark quests completed when their target fact is publicly established. */
+export function completeQuestsFromKnownFacts(
+  quests: Quest[],
+  _npcs: Npc[],
+  publicFactIds: ReadonlySet<string> = new Set(),
+): string[] {
+  const knownFactIds = new Set(publicFactIds);
   const changed: string[] = [];
   for (const quest of quests) {
     if (quest.status === "completed" || quest.status === "failed") continue;
@@ -118,27 +123,42 @@ export function completeQuestsFromKnownFacts(quests: Quest[], npcs: Npc[]): stri
   return changed;
 }
 
+function displayNameForProfile(profile: NpcProfile, npc: Npc | undefined): string {
+  const name = (npc?.name ?? profile.name ?? profile.npcId).trim();
+  return name.length > 0 ? name.slice(0, 200) : profile.npcId;
+}
+
 /** Build the panel message from public profiles only. */
 export function buildKnownNpcs(
   npcs: Npc[],
   profiles: NpcProfile[],
   quests: Quest[],
   scenes: Scene[],
+  playerNotes: ReadonlyMap<string, string> = new Map(),
 ): KnownNpcsMessage {
-  const profileById = new Map(profiles.map((profile) => [profile.npcId, profile]));
+  const npcById = new Map(npcs.map((npc) => [npc.id, npc]));
   const questById = new Map(quests.map((quest) => [quest.id, quest]));
   const sceneNames = new Map(scenes.map((scene) => [scene.id, scene.name.slice(0, 200)]));
 
   const known: KnownNpc[] = [];
-  for (const npc of npcs) {
-    const profile = profileById.get(npc.id);
-    if (profile === undefined) {
-      continue;
-    }
+  for (const profile of profiles) {
+    const npc = npcById.get(profile.npcId);
+    const isStub = profile.firstSeen === null;
+    const relations = profile.relations.slice(0, 50).map((relation) => {
+      const targetNpc = npcById.get(relation.targetNpcId);
+      const targetProfile = profiles.find((candidate) => candidate.npcId === relation.targetNpcId);
+      return {
+        targetNpcId: relation.targetNpcId,
+        targetName: displayNameForProfile(targetProfile ?? NpcProfileSchema.parse({ npcId: relation.targetNpcId, name: relation.targetNpcId }), targetNpc),
+        label: relation.label,
+        attitude: relation.attitude,
+      };
+    });
     known.push({
-      id: npc.id,
-      name: npc.name,
-      img: npc.img,
+      id: profile.npcId,
+      name: displayNameForProfile(profile, npc),
+      img: npc?.img ?? null,
+      occupation: (npc?.ogas.occupation ?? profile.occupation ?? "").slice(0, 200),
       appearance: profile.appearance,
       aliases: profile.aliases.slice(0, 20),
       firstSeenAt: profile.firstSeen?.at ?? null,
@@ -162,11 +182,18 @@ export function buildKnownNpcs(
         .filter((quest): quest is Quest => quest !== undefined)
         .slice(0, 50)
         .map((quest) => ({ id: quest.id, title: quest.title, status: quest.status })),
+      relations,
+      playerNote: playerNotes.get(profile.npcId) ?? "",
+      isStub,
     });
-    if (known.length === 100) {
-      break;
-    }
+    if (known.length === 100) break;
   }
+
+  // Keep stable-ish order: met NPCs first (most recent lastSeen), stubs after.
+  known.sort((a, b) => {
+    if (a.isStub !== b.isStub) return a.isStub ? 1 : -1;
+    return (b.lastSeenAt ?? "").localeCompare(a.lastSeenAt ?? "");
+  });
 
   return { type: "knownNpcs", npcs: known };
 }
@@ -175,10 +202,11 @@ function applyQuestProposals(
   proposals: NonNullable<TurnStateInput["quests"]>,
   context: JournalContext,
   presentIds: Set<string>,
+  protectedTexts: string[],
   result: JournalResult,
 ): void {
   for (const proposal of proposals) {
-    const title = publicTextValue(proposal.title, context.publicText, 200, result.warnings, "quest title");
+    const title = publicTextValue(proposal.title, context.publicText, protectedTexts, 200, result.warnings, "quest title");
     if (title === null) {
       continue;
     }
@@ -197,7 +225,7 @@ function applyQuestProposals(
       const summary =
         proposal.summary === undefined
           ? ""
-          : (publicTextValue(proposal.summary, context.publicText, 2000, result.warnings, "quest summary") ??
+          : (publicTextValue(proposal.summary, context.publicText, protectedTexts, 2000, result.warnings, "quest summary") ??
             "");
       const quest = QuestSchema.parse({
         id: proposal.id,
@@ -226,7 +254,7 @@ function applyQuestProposals(
     if (proposal.summary !== undefined) {
       const summary = publicTextValue(
         proposal.summary,
-        context.publicText,
+        context.publicText, protectedTexts,
         2000,
         result.warnings,
         "quest summary",
@@ -256,125 +284,138 @@ function applyQuestProposals(
   }
 }
 
+function ensureProfile(context: JournalContext, npcId: string, defaults?: { name?: string }): NpcProfile {
+  let profile = context.profiles.find((candidate) => candidate.npcId === npcId);
+  if (profile === undefined) {
+    profile = NpcProfileSchema.parse({ npcId, name: defaults?.name ?? "" });
+    context.profiles.push(profile);
+  } else if (defaults?.name && !profile.name) {
+    profile.name = defaults.name.slice(0, 200);
+  }
+  return profile;
+}
+
 function applyProfileProposals(
   proposals: NonNullable<TurnStateInput["profiles"]>,
   context: JournalContext,
   presentIds: Set<string>,
+  protectedTexts: string[],
   result: JournalResult,
 ): void {
-  const npcById = new Map(context.npcs.map((npc) => [npc.id, npc]));
   const questIds = new Set(context.quests.map((quest) => quest.id));
+  const knownNpcIds = new Set(context.npcs.map((npc) => npc.id));
 
   for (const proposal of proposals) {
-    const npc = npcById.get(proposal.npcId);
-    if (npc === undefined || !presentIds.has(proposal.npcId)) {
-      result.warnings.push(
-        `Dropped profile proposal: unknown/absent NPC "${proposal.npcId}".`,
-      );
+    if (!presentIds.has(proposal.npcId)) {
+      result.warnings.push(`Dropped profile for unknown/absent NPC "${proposal.npcId}".`);
+      continue;
+    }
+    const npc = context.npcs.find((candidate) => candidate.id === proposal.npcId);
+    if (npc === undefined) {
+      result.warnings.push(`Dropped profile for unknown NPC "${proposal.npcId}".`);
       continue;
     }
 
-    let profile = context.profiles.find((candidate) => candidate.npcId === proposal.npcId);
-    if (profile === undefined) {
-      profile = NpcProfileSchema.parse({ npcId: proposal.npcId });
-      context.profiles.push(profile);
-    }
+    const profile = ensureProfile(context, proposal.npcId, { name: npc.name });
+    if (!profile.name) profile.name = npc.name;
 
     const fields: string[] = [];
+    const at = context.now().toISOString();
+
+    if (proposal.name !== undefined) {
+      const name = publicTextValue(proposal.name, context.publicText, protectedTexts, 200, result.warnings, npc.name + " name");
+      if (name !== null && name !== profile.name) { profile.name = name; fields.push("name"); }
+    }
+    if (proposal.occupation !== undefined) {
+      const occupation = publicTextValue(proposal.occupation, context.publicText, protectedTexts, 200, result.warnings, npc.name + " occupation");
+      if (occupation !== null && occupation !== profile.occupation) { profile.occupation = occupation; fields.push("occupation"); }
+    }
     if (proposal.appearance !== undefined) {
-      if (profile.appearance.length > 0) {
-        result.warnings.push(
-          `Kept existing appearance for "${proposal.npcId}"; first description wins.`,
-        );
-      } else {
-        const appearance = publicTextValue(
-          proposal.appearance,
-          context.publicText,
-          2000,
-          result.warnings,
-          "appearance",
-        );
-        if (appearance !== null) {
-          profile.appearance = appearance;
-          fields.push("appearance");
-        }
+      const appearance = publicTextValue(proposal.appearance, context.publicText, protectedTexts, 2000, result.warnings, npc.name + " appearance");
+      if (appearance !== null && !profile.appearance) {
+        profile.appearance = appearance;
+        fields.push("appearance");
+      } else if (appearance !== null && profile.appearance && appearance !== profile.appearance) {
+        result.warnings.push(`Dropped ${npc.name} appearance: profile already has a description.`);
       }
     }
-
     if (proposal.aliases !== undefined) {
-      const aliases = [...profile.aliases];
-      for (const raw of proposal.aliases) {
-        const alias = publicTextValue(raw, context.publicText, 200, result.warnings, "alias");
-        if (alias === null || aliases.some((entry) => normalize(entry) === normalize(alias))) {
-          continue;
-        }
-        if (aliases.length === 20) {
-          result.warnings.push(`Dropped extra alias for "${proposal.npcId}" (limit 20).`);
-          break;
-        }
-        aliases.push(alias);
-      }
-      if (!sameValues(profile.aliases, aliases)) {
-        profile.aliases = aliases;
-        fields.push("aliases");
-      }
+      const aliases = unique([
+        ...profile.aliases,
+        ...proposal.aliases
+          .map((alias) => publicTextValue(alias, context.publicText, protectedTexts, 200, result.warnings, npc.name + " alias"))
+          .filter((alias) => alias !== null),
+      ], 20);
+      if (!sameValues(profile.aliases, aliases)) { profile.aliases = aliases; fields.push("aliases"); }
     }
-
     if (proposal.knowledge !== undefined) {
+      const seen = new Set(profile.knowledge.map((entry) => normalize(entry.text)));
       const knowledge = [...profile.knowledge];
-      const seen = new Set(knowledge.map((entry) => normalize(entry.text)));
-      const at = context.now().toISOString();
-      for (const raw of proposal.knowledge) {
-        const text = publicTextValue(raw, context.publicText, 1000, result.warnings, "knowledge");
-        if (text === null || seen.has(normalize(text))) {
+      for (const text of proposal.knowledge) {
+        const clean = publicTextValue(text, context.publicText, protectedTexts, 1000, result.warnings, npc.name + " knowledge");
+        if (clean === null) continue;
+        const key = normalize(clean);
+        if (seen.has(key)) continue;
+        seen.add(key);
+        knowledge.push({ text: clean, sceneId: context.scene.id, at, turnId: context.turnId });
+      }
+      if (knowledge.length !== profile.knowledge.length) { profile.knowledge = knowledge; fields.push("knowledge"); }
+    }
+    if (proposal.questIds !== undefined) {
+      const questIdsForProfile = unique([...profile.questIds, ...proposal.questIds.filter((id) => questIds.has(id))], 50);
+      if (!sameValues(profile.questIds, questIdsForProfile)) { profile.questIds = questIdsForProfile; fields.push("questIds"); }
+    }
+    if (proposal.relations !== undefined) {
+      for (const rel of proposal.relations) {
+        const label = publicTextValue(rel.label, context.publicText, protectedTexts, 200, result.warnings, npc.name + " relation");
+        if (label === null) continue;
+        const targetNpc = context.npcs.find((candidate) => candidate.id === rel.targetNpcId);
+        const targetProfileExisting = context.profiles.find((candidate) => candidate.npcId === rel.targetNpcId);
+        if (!knownNpcIds.has(rel.targetNpcId)) {
+          result.warnings.push(`Dropped ${npc.name} relation: target "${rel.targetNpcId}" is not an adventure NPC.`);
           continue;
         }
-        if (knowledge.length === 50) {
-          result.warnings.push(`Dropped extra knowledge for "${proposal.npcId}" (limit 50).`);
-          break;
+        const targetNameRaw = rel.targetName ?? targetNpc?.name ?? targetProfileExisting?.name ?? "";
+        const targetName = targetNameRaw
+          ? publicTextValue(targetNameRaw, context.publicText, protectedTexts, 200, result.warnings, npc.name + " relation target")
+          : null;
+        const targetProfile = ensureProfile(context, rel.targetNpcId, { name: targetNpc?.name ?? targetName ?? rel.targetNpcId });
+        if (!targetProfile.name && (targetNpc?.name || targetName)) targetProfile.name = (targetNpc?.name ?? targetName ?? "").slice(0, 200);
+        const exists = profile.relations.find((r) => r.targetNpcId === rel.targetNpcId && normalize(r.label) === normalize(label));
+        if (!exists) {
+          profile.relations.push({ targetNpcId: rel.targetNpcId, label, attitude: rel.attitude ?? "unknown", sceneId: context.scene.id, at, turnId: context.turnId });
+          if (profile.relations.length > 50) profile.relations = profile.relations.slice(-50);
+          fields.push("relations");
+          if (targetProfileExisting === undefined && !result.changedProfileIds.includes(targetProfile.npcId)) {
+            result.changedProfileIds.push(targetProfile.npcId);
+            result.changes.push({ kind: "profile", id: targetProfile.npcId, fields: ["stub"] });
+          }
         }
-        seen.add(normalize(text));
-        knowledge.push({
-          text,
-          sceneId: context.scene.id,
-          at,
-          turnId: context.turnId,
-        });
-      }
-      if (knowledge.length !== profile.knowledge.length) {
-        profile.knowledge = knowledge;
-        fields.push("knowledge");
-      }
-    }
-
-    if (proposal.questIds !== undefined) {
-      const questIdsForProfile = unique(
-        [...profile.questIds, ...proposal.questIds.filter((id) => questIds.has(id))],
-        50,
-      );
-      if (!sameValues(profile.questIds, questIdsForProfile)) {
-        profile.questIds = questIdsForProfile;
-        fields.push("questIds");
       }
     }
 
     if (fields.length > 0) {
       result.changedProfileIds.push(proposal.npcId);
-      result.changes.push({ kind: "profile", id: proposal.npcId, fields });
+      result.changes.push({ kind: "profile", id: proposal.npcId, fields: unique(fields, 20) });
     }
   }
 }
 
-/** Accept a proposal string only when it was actually spoken/narrated. */
+/** Accept a proposal string only when it was public and not beat-protected. */
 function publicTextValue(
   value: string,
   publicText: string,
+  protectedTexts: string[],
   maxLength: number,
   warnings: string[],
   label: string,
 ): string | null {
   const clean = value.trim().slice(0, maxLength);
   if (clean.length === 0) {
+    return null;
+  }
+  if (containsProtectedTexts(clean, protectedTexts)) {
+    warnings.push(`Dropped ${label}: protected by an unreached beat.`);
     return null;
   }
   if (!normalize(publicText).includes(normalize(clean))) {

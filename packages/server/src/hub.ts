@@ -47,6 +47,10 @@ export interface Hub {
   sendTo(clientId: string, message: ServerMessage): boolean;
   /** Sends to every authenticated client, returns the number of recipients. */
   broadcast(message: ServerMessage): number;
+  /** Currently connected client ids (needed for per-client private payloads). */
+  listClientIds(): string[];
+  /** Stable client metadata, e.g. the Foundry player id for note ownership. */
+  getClientInfo(clientId: string): ClientInfo | null;
   onMessage(handler: MessageHandler): void;
   /** Fires after a successful hello, before any later client message. */
   onConnect(handler: ConnectHandler): void;
@@ -316,6 +320,12 @@ export async function startHub(options: HubOptions): Promise<Hub> {
         }
       }
       return delivered;
+    },
+    listClientIds() {
+      return [...clients.keys()];
+    },
+    getClientInfo(clientId) {
+      return clients.get(clientId)?.client.info ?? null;
     },
     onMessage(handler) {
       messageHandlers.push(handler);

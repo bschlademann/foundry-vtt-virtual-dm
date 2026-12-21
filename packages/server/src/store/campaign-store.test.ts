@@ -2,7 +2,7 @@ import { mkdir, mkdtemp, readFile, readdir, rm, stat, writeFile } from "node:fs/
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import type { Campaign, Fact, Npc, NpcProfile, PcRecord, Quest, Scene } from "@virtual-dm/shared";
+import type { Campaign, Fact, Npc, NpcProfile, PcRecord, PlayerNotesFile, Quest, Scene } from "@virtual-dm/shared";
 import { afterEach, describe, expect, it } from "vitest";
 
 import { createCampaignStore, StoreError } from "./campaign-store";
@@ -17,6 +17,7 @@ const createdCampaign: Campaign = {
   systemVersion: "5.x",
   foundryVersion: "14.371",
   currentSceneId: "taverne",
+  beatProgress: [],
   createdAt: "2026-12-10T18:00:00Z",
 };
 
@@ -81,6 +82,7 @@ const scene: Scene = {
   description: "Der Regen prasselt gegen die Butzenscheiben.",
   presentNpcIds: ["brok"],
   secrets: ["Vael ist ein Spitzel."],
+  beats: [],
   ended: false,
 };
 
@@ -93,6 +95,8 @@ const fact: Fact = {
 
 const profile: NpcProfile = {
   npcId: "brok",
+  name: "",
+  occupation: "",
   appearance: "Kräftiger Zwerg mit wettergegerbtem Gesicht.",
   aliases: ["der Zwerg am Wandtisch"],
   firstSeen: { sceneId: "taverne", at: "2026-12-19T18:12:00Z", turnId: "turn_1" },
@@ -106,6 +110,7 @@ const profile: NpcProfile = {
     },
   ],
   questIds: ["q-karawane"],
+  relations: [],
 };
 
 const quest: Quest = {
@@ -116,6 +121,18 @@ const quest: Quest = {
   npcIds: ["brok"],
   sceneId: "taverne",
   targetFactId: null,
+};
+
+const playerNotes: PlayerNotesFile = {
+  schemaVersion: 1,
+  records: [
+    {
+      ownerId: "user-1",
+      npcId: "brok",
+      note: "Nach dem Gespräch mit Mara fragen.",
+      updatedAt: "2026-12-19T18:30:00Z",
+    },
+  ],
 };
 
 const temporaryDirectories: string[] = [];
@@ -150,6 +167,7 @@ describe("createCampaignStore", () => {
     await store.saveFact(fact);
     await store.saveProfile(profile);
     await store.saveQuest(quest);
+    await store.savePlayerNotes(playerNotes);
 
     expect(await store.getCampaign()).toEqual(createdCampaign);
     expect(await store.getPc("pc-aelin")).toEqual(pc);
@@ -158,6 +176,7 @@ describe("createCampaignStore", () => {
     expect(await store.getFact("karawane-ziel")).toEqual(fact);
     expect(await store.getProfile("brok")).toEqual(profile);
     expect(await store.getQuest("q-karawane")).toEqual(quest);
+    expect(await store.getPlayerNotes()).toEqual(playerNotes);
     expect(await store.listPcs()).toEqual([pc]);
     expect(await store.listNpcs()).toEqual([brok]);
     expect(await store.listScenes()).toEqual([scene]);

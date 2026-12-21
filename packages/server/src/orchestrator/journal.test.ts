@@ -29,6 +29,7 @@ const scene: Scene = {
   description: "",
   presentNpcIds: ["brok"],
   secrets: ["Vael ist ein Spitzel."],
+  beats: [],
   ended: false,
 };
 
@@ -44,6 +45,7 @@ function context(profiles: NpcProfile[] = [], quests: Quest[] = []) {
       "Wohin fuhr die Karawane? Das Ziel der Karawane herausfinden.",
     turnId,
     now,
+    protectedFactTexts: [] as string[],
   };
 }
 
@@ -117,12 +119,15 @@ describe("applyJournal", () => {
     const profiles: NpcProfile[] = [
       {
         npcId: "brok",
+        name: "Brok",
+        occupation: "",
         appearance: "Erste Beschreibung",
         aliases: [],
         firstSeen: null,
         lastSeen: null,
         knowledge: [],
         questIds: [],
+        relations: [],
       },
     ];
     const result = applyJournal(
@@ -138,6 +143,122 @@ describe("applyJournal", () => {
     expect(profiles[0]?.appearance).toBe("Erste Beschreibung");
     expect(result.changedProfileIds).toEqual([]);
     expect(result.warnings).toHaveLength(2);
+  });
+
+  it("rejects public journal text that repeats a beat-protected fact", () => {
+    const profiles: NpcProfile[] = [];
+    const ctx = context(profiles);
+    ctx.publicText =
+      "Brok berichtet: Die Karawane wurde vom Zwerg selbst verraten. Das ist öffentlich.";
+    ctx.protectedFactTexts = ["Der Zwerg hat die Karawane selbst verraten."];
+
+    const result = applyJournal(
+      {
+        profiles: [
+          {
+            npcId: "brok",
+            knowledge: ["Die Karawane wurde vom Zwerg selbst verraten"],
+          },
+        ],
+      },
+      ctx,
+    );
+
+    expect(profiles[0]?.knowledge).toEqual([]);
+    expect(result.warnings.join(" ")).toContain("protected");
+  });
+});
+
+describe("public relations", () => {
+  it("accepts public relation labels and creates a stub for an unmentioned target", () => {
+    const profiles: NpcProfile[] = [];
+    const ctx = context(profiles);
+    ctx.publicText =
+      "Brok misstraut Vael. Vael ist der Spitzel der Karawane.";
+    ctx.npcs = [
+      npc,
+      {
+        ...npc,
+        id: "vael",
+        name: "Vael",
+        present: false,
+      },
+    ];
+    const result = applyJournal(
+      {
+        profiles: [
+          {
+            npcId: "brok",
+            relations: [
+              { targetNpcId: "vael", targetName: "Vael", label: "misstraut", attitude: "suspicious" },
+            ],
+          },
+        ],
+      },
+      ctx,
+    );
+
+    expect(result.changedProfileIds).toContain("brok");
+    expect(result.changedProfileIds).toContain("vael");
+    expect(profiles.find((p) => p.npcId === "brok")?.relations[0]).toMatchObject({
+      targetNpcId: "vael",
+      label: "misstraut",
+      attitude: "suspicious",
+    });
+    const stub = profiles.find((p) => p.npcId === "vael");
+    expect(stub).toMatchObject({ npcId: "vael", name: "Vael" });
+    expect(stub?.firstSeen).toBeNull();
+    expect(stub?.lastSeen).toBeNull();
+    expect(stub?.knowledge).toEqual([]);
+    expect(stub?.appearance).toBe("");
+    expect(stub?.occupation).toBe("");
+  });
+
+  it("drops non-public labels and invented target ids", () => {
+    const profiles: NpcProfile[] = [];
+    const ctx = context();
+    ctx.publicText = "Brok misstraut Vael und dem erfundenen Schatten.";
+    const result = applyJournal(
+      {
+        profiles: [
+          {
+            npcId: "brok",
+            relations: [
+              { targetNpcId: "vael", targetName: "Vael", label: "hat heimlich verraten" },
+              { targetNpcId: "schatten", targetName: "der erfundene Schatten", label: "misstraut" },
+            ],
+          },
+        ],
+      },
+      ctx,
+    );
+
+    expect(result.changedProfileIds).toEqual([]);
+    expect(profiles).toEqual([]);
+    expect(result.warnings.join(" ")).toContain("not an adventure NPC");
+  });
+
+  it("deduplicates repeated labels", () => {
+    const profiles: NpcProfile[] = [];
+    const ctx = context(profiles);
+    ctx.publicText = "Brok misstraut Vael.";
+    ctx.npcs = [npc, { ...npc, id: "vael", name: "Vael", present: false }];
+    applyJournal(
+      {
+        profiles: [
+          {
+            npcId: "brok",
+            relations: [
+              { targetNpcId: "vael", targetName: "Vael", label: "misstraut" },
+              { targetNpcId: "vael", targetName: "Vael", label: "misstraut" },
+            ],
+          },
+        ],
+      },
+      ctx,
+    );
+
+    expect(profiles.find((p) => p.npcId === "brok")?.relations).toHaveLength(1);
   });
 });
 
@@ -160,6 +281,8 @@ describe("buildKnownNpcs", () => {
     const profiles: NpcProfile[] = [
       {
         npcId: "brok",
+        name: "Brok",
+        occupation: "",
         appearance: "Kräftiger Zwerg",
         aliases: ["der Zwerg am Wandtisch"],
         firstSeen: { sceneId: "taverne", at: now().toISOString(), turnId },
@@ -168,6 +291,7 @@ describe("buildKnownNpcs", () => {
           { text: "Brok bewacht die Karawane", sceneId: "taverne", at: now().toISOString(), turnId },
         ],
         questIds: ["q-karawane"],
+        relations: [],
       },
     ];
     const quests: Quest[] = [
@@ -195,6 +319,29 @@ describe("buildKnownNpcs", () => {
     expect(JSON.stringify(message)).not.toContain("Hat die Karawane selbst verraten");
     expect(JSON.stringify(message)).not.toContain("Vael ist ein Spitzel");
   });
+
+  it("adds only the supplied client's private note", () => {
+    const profiles: NpcProfile[] = [
+      {
+        npcId: "brok",
+        name: "Brok",
+        occupation: "",
+        appearance: "",
+        aliases: [],
+        firstSeen: null,
+        lastSeen: null,
+        knowledge: [],
+        questIds: [],
+        relations: [],
+      },
+    ];
+
+    const publicMessage = buildKnownNpcs([npc], profiles, [], [scene]);
+    const privateMessage = buildKnownNpcs([npc], profiles, [], [scene], new Map([["brok", "Meine Notiz"]]));
+
+    expect(publicMessage.npcs[0]?.playerNote).toBe("");
+    expect(privateMessage.npcs[0]?.playerNote).toBe("Meine Notiz");
+  });
 });
 
 
@@ -209,7 +356,7 @@ describe("completeQuestsFromKnownFacts", () => {
       knowledge: [{ npcId: "brok", factId: "f1", state: "knows" }],
     }];
 
-    const changed = completeQuestsFromKnownFacts(quests, npcs);
+    const changed = completeQuestsFromKnownFacts(quests, npcs, new Set(["f1"]));
 
     expect(changed).toEqual(["q1"]);
     expect(quests[0]?.status).toBe("completed");

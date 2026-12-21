@@ -8,6 +8,9 @@ import {
   type Fact,
   type Npc,
   type NpcProfile,
+  NpcProfileSchema,
+  type PlayerNoteRecord,
+  type PlayerNotesFile,
   type Quest,
   type RollMode,
   type Scene,
@@ -34,9 +37,17 @@ import {
   buildAftermathBriefing,
   buildOocBriefing,
   buildTurnBriefing,
-  collectSceneFacts,
   type TurnHistoryEntry,
 } from "./context";
+import {
+  advanceBeatProgressAfterTurn,
+  containsProtectedText,
+  evaluateSceneBeats,
+  mergeBeatProgress,
+  publicFactIdsFromText,
+  publicFactsForScene,
+  redactProtectedTurnText,
+} from "./beats";
 import {
   acceptTurn,
   buildSpeechDelivery,
@@ -54,6 +65,8 @@ const CHAT_BATCH_SIZE = 10;
 export interface OrchestratorTransport {
   sendTo(clientId: string, message: ServerMessage): boolean;
   broadcast(message: ServerMessage): number;
+  /** Connected hub client ids, used to send private payloads selectively. */
+  listClientIds?(): string[];
 }
 
 export interface OrchestratorOptions {
@@ -75,10 +88,16 @@ export interface OrchestratorOptions {
   /** PC-visible NPC journal and quests (M9). */
   listProfiles?(): Promise<NpcProfile[]>;
   saveProfile?(profile: NpcProfile): Promise<unknown>;
+  /** Player-private NPC notes (never part of profiles or prompts). */
+  getPlayerNotes?(): Promise<PlayerNotesFile>;
+  savePlayerNotes?(notes: PlayerNotesFile): Promise<unknown>;
+  /** Stable note owner for a hub client (Foundry player id when available). */
+  noteOwnerForClient?(clientId: string): string;
   listQuests?(): Promise<Quest[]>;
   saveQuest?(quest: Quest): Promise<unknown>;
-  /** Persist/load campaign meta (current scene). */
-  getCampaign?(): Promise<{ currentSceneId: string | null } | null>;
+  /** Persist/load campaign meta (current scene / beat progress). */
+  getCampaign?(): Promise<import("@virtual-dm/shared").Campaign | null>;
+  saveCampaign?(campaign: import("@virtual-dm/shared").Campaign): Promise<unknown>;
   saveCurrentSceneId?(sceneId: string): Promise<unknown>;
   /** Persist/load compact public turn history (ring buffer). */
   readHistory?(): Promise<unknown>;
@@ -100,6 +119,8 @@ export interface Orchestrator {
   cancelOffersForClient(clientId: string): number;
   /** Send the current scene + present NPCs to one client or to everyone. */
   sendSceneState(clientId?: string): void;
+  /** Update player-owned private NPC note (no LLM, no DM truth). */
+  updateNpcNote(clientId: string, npcId: string, note: string): Promise<void>;
   /** Wait for in-flight turns (tests and graceful shutdown). */
   idle(): Promise<void>;
   readonly loaded: boolean;
@@ -338,13 +359,107 @@ export function createOrchestrator(options: OrchestratorOptions): Orchestrator {
 
   let journalProfiles: NpcProfile[] = [];
   let journalQuests: Quest[] = [];
+  let playerNotes: PlayerNoteRecord[] = [];
+
+  const noteOwner = (clientId: string): string =>
+    options.noteOwnerForClient?.(clientId) ?? clientId;
+
+  const notesForOwner = (owner: string): Map<string, string> =>
+    new Map(
+      playerNotes
+        .filter((entry) => entry.ownerId === owner && entry.note.length > 0)
+        .map((entry) => [entry.npcId, entry.note]),
+    );
+
+  const personalizedKnownNpcs = (owner: string) => {
+    const current = state;
+    if (current.status !== "ready") return null;
+    return buildKnownNpcs(
+      current.adventure.npcs,
+      journalProfiles,
+      journalQuests,
+      current.adventure.scenes,
+      notesForOwner(owner),
+    );
+  };
 
   const sendKnownNpcs = async (clientId?: string): Promise<void> => {
-    const current = readState();
+    const current = state;
     if (current.status !== "ready") return;
-    const message = buildKnownNpcs(current.adventure.npcs, journalProfiles, journalQuests, current.adventure.scenes);
-    if (clientId === undefined) transport.broadcast(message);
-    else transport.sendTo(clientId, message);
+    if (clientId !== undefined) {
+      const message = personalizedKnownNpcs(noteOwner(clientId));
+      if (message !== null) transport.sendTo(clientId, message);
+      return;
+    }
+
+    // The common message contains no private notes at all. Each connected
+    // client then gets a personalised follow-up with only its owner's notes.
+    transport.broadcast(
+      buildKnownNpcs(current.adventure.npcs, journalProfiles, journalQuests, current.adventure.scenes),
+    );
+    const ownersWithNotes = new Set(
+      playerNotes.filter((entry) => entry.note.length > 0).map((entry) => entry.ownerId),
+    );
+    if (ownersWithNotes.size === 0) return;
+    for (const connectedId of transport.listClientIds?.() ?? []) {
+      const owner = noteOwner(connectedId);
+      if (!ownersWithNotes.has(owner)) continue;
+      const message = personalizedKnownNpcs(owner);
+      if (message !== null) transport.sendTo(connectedId, message);
+    }
+  };
+
+  const updateNpcNote = async (clientId: string, npcId: string, note: string): Promise<void> => {
+    const cleanNote = String(note ?? "").slice(0, 4000);
+    const owner = noteOwner(clientId);
+    const current = state;
+    const knownNpc =
+      journalProfiles.some((candidate) => candidate.npcId === npcId) ||
+      (current.status === "ready" && current.adventure.npcs.some((candidate) => candidate.id === npcId));
+    if (!knownNpc) {
+      notice("NPC nicht gefunden.", clientId);
+      return;
+    }
+
+    // A note needs a public profile entry to show up in the panel, but the note
+    // itself stays out of that profile.
+    if (!journalProfiles.some((candidate) => candidate.npcId === npcId)) {
+      const npc = current.status === "ready" ? current.adventure.npcs.find((candidate) => candidate.id === npcId) : undefined;
+      const profile = NpcProfileSchema.parse({
+        npcId,
+        name: npc?.name ?? "",
+        occupation: npc?.ogas.occupation ?? "",
+      });
+      journalProfiles = [...journalProfiles, profile];
+      if (options.saveProfile) {
+        try {
+          await options.saveProfile(profile);
+        } catch (error) {
+          logger.warn(`Could not persist NPC profile "${npcId}"`, error);
+        }
+      }
+    }
+
+    playerNotes = playerNotes.filter(
+      (entry) => !(entry.ownerId === owner && entry.npcId === npcId),
+    );
+    if (cleanNote.length > 0) {
+      playerNotes.push({
+        ownerId: owner,
+        npcId,
+        note: cleanNote,
+        updatedAt: new Date().toISOString(),
+      });
+    }
+
+    if (options.savePlayerNotes) {
+      try {
+        await options.savePlayerNotes({ schemaVersion: 1, records: playerNotes });
+      } catch (error) {
+        logger.warn("Could not persist player notes", error);
+      }
+    }
+    await sendKnownNpcs(clientId);
   };
 
   const advanceScene = async (
@@ -445,6 +560,13 @@ export function createOrchestrator(options: OrchestratorOptions): Orchestrator {
       const journal = await loadJournal();
       journalProfiles = journal.profiles;
       journalQuests = journal.quests;
+      try {
+        const notes = await options.getPlayerNotes?.();
+        playerNotes = notes?.records ?? [];
+      } catch (error) {
+        logger.warn("Could not load player notes; starting fresh", error);
+        playerNotes = [];
+      }
       logger.info(
         `Loaded adventure "${merged.meta.title}" ` +
           `(${merged.scenes.length} scenes, ${merged.npcs.length} NPCs, ` +
@@ -598,7 +720,9 @@ export function createOrchestrator(options: OrchestratorOptions): Orchestrator {
     }
 
     const actionText = opening ? null : (intent?.text ?? null);
-    const facts = collectSceneFacts(npcs, adventure.facts);
+    const campaign = (await options.getCampaign?.()) ?? null;
+    const { facts, beatState } = publicFactsForScene(scene, npcs, adventure.facts, campaign);
+    const stallNpc = beatState.stall?.npcId ? npcs.find((npc) => npc.id === beatState.stall?.npcId)?.name ?? beatState.stall.npcId : null;
     const turnId = `turn_${randomUUID()}`;
 
     const briefing = buildTurnBriefing({
@@ -617,6 +741,10 @@ export function createOrchestrator(options: OrchestratorOptions): Orchestrator {
       opening,
       profiles: journalProfiles,
       quests: journalQuests,
+      beats: beatState.statuses,
+      activeBeat: beatState.activeBeat,
+      stall: beatState.stall ? { ...beatState.stall, npcName: stallNpc } : null,
+      gatedFactIds: [...beatState.gatedFactIds],
     });
 
     if (opening) {
@@ -650,7 +778,15 @@ export function createOrchestrator(options: OrchestratorOptions): Orchestrator {
       logger.warn(`Invalid model answer: ${error}`);
     }
 
-    const accepted = acceptTurn(generation.turn, scene, npcs, pcId);
+    const protectedFacts = beatState.protectedFacts;
+    const rawAccepted = acceptTurn(generation.turn, scene, npcs, pcId);
+    const accepted = redactProtectedTurnText(rawAccepted, protectedFacts);
+    if (
+      containsProtectedText(rawAccepted.narration, protectedFacts) ||
+      rawAccepted.dialogue.some((line) => containsProtectedText(line.text, protectedFacts))
+    ) {
+      logger.warn("Redacted a premature protected-fact reveal from a turn.");
+    }
     for (const warning of accepted.warnings) {
       logger.warn(warning);
     }
@@ -663,6 +799,12 @@ export function createOrchestrator(options: OrchestratorOptions): Orchestrator {
       );
     }
     const publicText = [accepted.narration, ...accepted.dialogue.map((line) => line.text)].join(" ");
+    // Only facts that are already public or were actually narrated in this turn
+    // may become NPC knowledge or complete a quest. Hidden world facts stay DM-side.
+    let publicFactIds = new Set<string>([
+      ...beatState.progress.establishedFactIds,
+      ...publicFactIdsFromText(adventure.facts, publicText),
+    ]);
     const stateResult = applyTurnState(generation.turn.state, {
       npcs,
       facts,
@@ -671,6 +813,8 @@ export function createOrchestrator(options: OrchestratorOptions): Orchestrator {
       profiles: journalProfiles,
       quests: journalQuests,
       publicText,
+      publicFactIds,
+      protectedFactTexts: protectedFacts.map((fact) => fact.text),
       turnId,
       now: () => new Date(),
     });
@@ -739,7 +883,32 @@ export function createOrchestrator(options: OrchestratorOptions): Orchestrator {
     history = [...history, historyEntry].slice(-HISTORY_WINDOW);
     await persistHistory();
 
-    const completedQuestIds = completeQuestsFromKnownFacts(journalQuests, npcs);
+    // Beat progress: deterministic trigger evaluation + stall counter. Hidden
+    // NPC knowledge never reaches this step; only public signals do.
+    try {
+      const campaignNow = (await options.getCampaign?.()) ?? null;
+      if (campaignNow) {
+        const existing = campaignNow.beatProgress.find((entry) => entry.sceneId === scene.id);
+        const established = new Set(existing?.establishedFactIds ?? beatState.progress.establishedFactIds);
+        for (const factId of publicFactIds) established.add(factId);
+        const proposedBeatIds = generation.turn.state?.beats?.map((beat) => beat.id) ?? [];
+        const after = evaluateSceneBeats(scene, npcs, campaignNow, {
+          playerAction: speech?.text ?? actionText ?? null,
+          publicText,
+          proposedBeatIds,
+          establishedFactIds: established,
+        });
+        const beforeIds = new Set(beatState.progress.reachedBeatIds);
+        const hadNewRequiredProgress = after.statuses.some((b) => b.required && b.reached && !beforeIds.has(b.id));
+        const nextProgress = advanceBeatProgressAfterTurn(after.progress, hadNewRequiredProgress);
+        await options.saveCampaign?.(mergeBeatProgress(campaignNow, nextProgress));
+        publicFactIds = new Set(nextProgress.establishedFactIds);
+      }
+    } catch (error) {
+      logger.warn("Could not persist beat progress", error);
+    }
+
+    const completedQuestIds = completeQuestsFromKnownFacts(journalQuests, npcs, publicFactIds);
     if (completedQuestIds.length > 0) {
       await persistJournal(journalProfiles, [], journalQuests, completedQuestIds);
       await appendLog({
@@ -871,7 +1040,9 @@ export function createOrchestrator(options: OrchestratorOptions): Orchestrator {
     }
 
     const npcs = presentNpcs(scene, adventure);
-    const facts = collectSceneFacts(npcs, adventure.facts);
+    const campaign = (await options.getCampaign?.()) ?? null;
+    const { facts, beatState } = publicFactsForScene(scene, npcs, adventure.facts, campaign);
+    const stallNpc = beatState.stall?.npcId ? npcs.find((npc) => npc.id === beatState.stall?.npcId)?.name ?? beatState.stall.npcId : null;
 
     const briefing = buildAftermathBriefing({
       campaignTitle: adventure.meta.title,
@@ -893,6 +1064,10 @@ export function createOrchestrator(options: OrchestratorOptions): Orchestrator {
       },
       profiles: journalProfiles,
       quests: journalQuests,
+      beats: beatState.statuses,
+      activeBeat: beatState.activeBeat,
+      stall: beatState.stall ? { ...beatState.stall, npcName: stallNpc } : null,
+      gatedFactIds: [...beatState.gatedFactIds],
     });
 
     let generation;
@@ -934,7 +1109,10 @@ export function createOrchestrator(options: OrchestratorOptions): Orchestrator {
       return;
     }
 
-    const accepted = acceptTurn(generation.aftermath, scene, npcs, pcId);
+    const accepted = redactProtectedTurnText(
+      acceptTurn(generation.aftermath, scene, npcs, pcId),
+      beatState.protectedFacts,
+    );
     postDeliveries(buildTurnDeliveries(accepted));
 
     const aftermathEntry: TurnHistoryEntry = {
@@ -1094,6 +1272,8 @@ export function createOrchestrator(options: OrchestratorOptions): Orchestrator {
     cancelOffersForClient(clientId) {
       return cancelOffers(clientId, null);
     },
+
+    updateNpcNote,
 
     async idle() {
       await Promise.allSettled([...running]);

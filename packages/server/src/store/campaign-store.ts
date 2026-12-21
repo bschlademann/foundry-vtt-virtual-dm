@@ -9,6 +9,7 @@ import {
   NpcProfileSchema,
   NpcSchema,
   PcRecordSchema,
+  PlayerNotesFileSchema,
   QuestSchema,
   SceneSchema,
   type Campaign,
@@ -16,6 +17,7 @@ import {
   type Npc,
   type NpcProfile,
   type PcRecord,
+  type PlayerNotesFile,
   type Quest,
   type Scene,
 } from "@virtual-dm/shared";
@@ -139,6 +141,10 @@ export interface CampaignStore {
   saveQuest(quest: Quest): Promise<Quest>;
   listQuests(): Promise<Quest[]>;
 
+  /** Player-private NPC notes, separated from the public NPC profile. */
+  getPlayerNotes(): Promise<PlayerNotesFile>;
+  savePlayerNotes(notes: PlayerNotesFile): Promise<PlayerNotesFile>;
+
   readAdventure(): Promise<string | null>;
   saveAdventure(markdown: string): Promise<void>;
 
@@ -156,7 +162,7 @@ export interface CampaignStore {
  * Layout (see plan §8.5):
  *   campaign.json, adventure.md, npcs/<id>.json, actors/<id>.json,
  *   scenes/<id>.json, facts/<id>.json, profiles/<npcId>.json,
- *   quests/<id>.json, log/YYYY-MM-DD.jsonl
+ *   quests/<id>.json, player-notes.json, log/YYYY-MM-DD.jsonl
  *
  * JSON writes are atomic. Every read re-validates its schema, so a hand-edited
  * file cannot quietly poison the orchestrator's state.
@@ -168,6 +174,7 @@ export function createCampaignStore(options: CampaignStoreOptions): CampaignStor
   const campaignPath = join(rootDir, "campaign.json");
   const adventurePath = join(rootDir, "adventure.md");
   const historyPath = join(rootDir, "history.json");
+  const playerNotesPath = join(rootDir, "player-notes.json");
 
   const ensureLayout = async (): Promise<void> => {
     await Promise.all(
@@ -257,6 +264,19 @@ export function createCampaignStore(options: CampaignStoreOptions): CampaignStor
     getQuest: (id) => getEntity(QUEST_KIND, id),
     saveQuest: (quest) => saveEntity(QUEST_KIND, quest),
     listQuests: () => listEntities(QUEST_KIND),
+
+    async getPlayerNotes() {
+      const raw = await readJson(playerNotesPath);
+      if (raw === null) return PlayerNotesFileSchema.parse({});
+      return validate((value) => PlayerNotesFileSchema.parse(value), raw, "player-notes.json");
+    },
+
+    async savePlayerNotes(notes) {
+      const parsed = validate((value) => PlayerNotesFileSchema.parse(value), notes, "player-notes.json");
+      await ensureLayout();
+      await writeJsonAtomic(playerNotesPath, parsed);
+      return parsed;
+    },
 
     async readAdventure() {
       try {

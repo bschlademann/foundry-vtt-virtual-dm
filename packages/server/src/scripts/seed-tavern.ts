@@ -35,6 +35,7 @@ if (existing === null) {
     systemVersion: "5.x",
     foundryVersion: "14.371",
     currentSceneId: "taverne",
+    beatProgress: [],
     createdAt: new Date().toISOString(),
   });
 }

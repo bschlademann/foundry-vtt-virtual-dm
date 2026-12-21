@@ -64,6 +64,7 @@ const transport = {
     }
     return delivered;
   },
+  listClientIds: () => hub.listClientIds(),
 };
 tts = createTtsRelay({
   transport,
@@ -86,9 +87,14 @@ const orchestrator = createOrchestrator({
   listFacts: () => store.listFacts(),
   listProfiles: () => store.listProfiles(),
   saveProfile: (profile) => store.saveProfile(profile),
+  getPlayerNotes: () => store.getPlayerNotes(),
+  savePlayerNotes: (notes) => store.savePlayerNotes(notes),
+  noteOwnerForClient: (clientId) =>
+    hub.getClientInfo(clientId)?.playerId ?? clientId,
   listQuests: () => store.listQuests(),
   saveQuest: (quest) => store.saveQuest(quest),
   getCampaign: () => store.getCampaign(),
+  saveCampaign: (campaign) => store.saveCampaign(campaign),
   saveCurrentSceneId: async (sceneId) => {
     const campaign = await store.getCampaign();
     if (campaign === null) return;
@@ -115,6 +121,10 @@ hub.onMessage((client, message) => {
 
     case "checkDecision":
       orchestrator.handleCheckDecision(client.id, message);
+      return;
+
+    case "updateNpcNote":
+      void orchestrator.updateNpcNote(client.id, message.npcId, message.note);
       return;
 
     default:

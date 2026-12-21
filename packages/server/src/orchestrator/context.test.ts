@@ -53,7 +53,7 @@ describe("collectSceneFacts", () => {
 });
 
 describe("buildTurnBriefing", () => {
-  it("resolves the PC relationship and includes OGAS, knowledge and secrets", async () => {
+  it("resolves the PC relationship and includes OGAS/knowledge but no NPC secrets", async () => {
     const { adventure, scene, npcs } = await tavern();
 
     const briefing = buildTurnBriefing({
@@ -73,8 +73,8 @@ describe("buildTurnBriefing", () => {
     expect(briefing).toContain(`Disposition to Aelin (${PC_ID}): indifferent; affinity -2 (rivalry)`);
     expect(briefing).toContain(`Disposition to Aelin (${PC_ID}): indifferent; affinity +1 (other)`);
     expect(briefing).toContain("karawane-ziel [secret]: knows");
-    expect(briefing).toContain("DM-only secrets");
-    expect(briefing).toContain("Hat die Karawane verraten.");
+    expect(briefing).not.toContain("DM-only secrets");
+    expect(briefing).not.toContain("Hat die Karawane verraten.");
     expect(briefing).toContain("# Player action");
     expect(briefing).toContain("Ich setze mich zu Brok.");
   });
@@ -85,12 +85,15 @@ describe("buildTurnBriefing", () => {
     const profiles: NpcProfile[] = [
       {
         npcId: "brok",
+        name: "Brok",
+        occupation: "Söldner",
         appearance: "Kräftiger Zwerg mit wettergegerbtem Gesicht.",
         aliases: ["der Zwerg am Wandtisch"],
         firstSeen: { sceneId: "taverne", at, turnId: "turn_1" },
         lastSeen: { sceneId: "taverne", at, turnId: "turn_1" },
         knowledge: [{ text: "Brok bewacht die Karawane.", sceneId: "taverne", at, turnId: "turn_1" }],
         questIds: ["q-karawane"],
+        relations: [],
       },
     ];
     const quests: Quest[] = [

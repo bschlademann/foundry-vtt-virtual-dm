@@ -68,7 +68,19 @@ const SCENE_KEYS = new Set([
   "mood",
   "present",
   "secrets",
+  "beats",
 ]);
+const BEAT_KEYS = new Set([
+  "id",
+  "summary",
+  "required",
+  "trigger",
+  "unlockFacts",
+  "stallTurns",
+  "stallNpcAction",
+  "stallNpcId",
+]);
+const BEAT_TRIGGER_KEYS = new Set(["type", "factId", "phrases"]);
 const NPC_KEYS = new Set([
   "type",
   "id",
@@ -155,6 +167,14 @@ export function parseAdventure(markdown: string): ParsedAdventure {
       }
 
       warnUnknownKeys(data, SCENE_KEYS, "scene", section.line, warnings);
+      if (Array.isArray((data as Record<string, unknown>).beats)) {
+        for (const [index, entry] of ((data as Record<string, unknown>).beats as unknown[]).entries()) {
+          warnUnknownKeys(entry, BEAT_KEYS, `beats[${index}]`, section.line, warnings);
+          if (isRecord(entry) && isRecord(entry.trigger)) {
+            warnUnknownKeys(entry.trigger, BEAT_TRIGGER_KEYS, `beats[${index}].trigger`, section.line, warnings);
+          }
+        }
+      }
       const result = AdventureSceneYamlSchema.safeParse(data);
       if (!result.success) {
         warnings.push({
@@ -179,6 +199,16 @@ export function parseAdventure(markdown: string): ParsedAdventure {
         description: section.prose,
         presentNpcIds: yaml.present,
         secrets: yaml.secrets,
+        beats: yaml.beats.map((beat) => ({
+          id: beat.id,
+          summary: beat.summary,
+          required: beat.required,
+          trigger: beat.trigger,
+          unlockFactIds: beat.unlockFacts,
+          stallTurns: beat.stallTurns ?? null,
+          stallNpcAction: beat.stallNpcAction ?? "",
+          stallNpcId: beat.stallNpcId ?? null,
+        })),
         ended: false,
       };
 
@@ -643,6 +673,33 @@ function validateReferences(context: ReferenceContext): void {
         warnings.push({
           line,
           message: `Scene "${scene.id}" lists unknown NPC "${npcId}" as present.`,
+        });
+      }
+    }
+    const seenBeatIds = new Set<string>();
+    for (const beat of scene.beats ?? []) {
+      if (seenBeatIds.has(beat.id)) {
+        warnings.push({ line, message: `Scene "${scene.id}" has duplicate beat id "${beat.id}".` });
+      }
+      seenBeatIds.add(beat.id);
+      if (beat.trigger.type === "fact_known" && !factIds.has(beat.trigger.factId)) {
+        warnings.push({
+          line,
+          message: `Scene "${scene.id}" beat "${beat.id}" references unknown fact "${beat.trigger.factId}".`,
+        });
+      }
+      for (const factId of beat.unlockFactIds ?? []) {
+        if (!factIds.has(factId)) {
+          warnings.push({
+            line,
+            message: `Scene "${scene.id}" beat "${beat.id}" unlocks unknown fact "${factId}".`,
+          });
+        }
+      }
+      if (beat.stallNpcId && !npcIds.has(beat.stallNpcId)) {
+        warnings.push({
+          line,
+          message: `Scene "${scene.id}" beat "${beat.id}" references unknown stall NPC "${beat.stallNpcId}".`,
         });
       }
     }

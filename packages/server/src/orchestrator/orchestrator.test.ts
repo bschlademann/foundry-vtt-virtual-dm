@@ -1,6 +1,6 @@
 import { readFile } from "node:fs/promises";
 
-import type { ChatDelivery, PcSheet, ServerMessage } from "@virtual-dm/shared";
+import type { ChatDelivery, PcSheet, PlayerNotesFile, ServerMessage } from "@virtual-dm/shared";
 import { describe, expect, it } from "vitest";
 
 import type { ImportedPc, RollOutcome, RollRequest } from "../bridge";
@@ -40,10 +40,11 @@ interface Recorded {
   message: ServerMessage;
 }
 
-function createTransport(): {
+function createTransport(clientIds: string[] = ["cli_1"]): {
   transport: {
     sendTo(clientId: string, message: ServerMessage): boolean;
     broadcast(message: ServerMessage): number;
+    listClientIds(): string[];
   };
   recorded: Recorded[];
 } {
@@ -58,6 +59,9 @@ function createTransport(): {
       broadcast(message) {
         recorded.push({ clientId: null, message });
         return 1;
+      },
+      listClientIds() {
+        return [...clientIds];
       },
     },
   };
@@ -83,13 +87,19 @@ function buildOrchestrator(options: {
   adventure?: string | null;
   rolls?: RollRequest[];
   history?: unknown;
+  clientIds?: string[];
+  noteOwnerForClient?: (clientId: string) => string;
 }) {
   const adapter = createMockAdapter({ responses: options.responses });
-  const { transport, recorded } = createTransport();
+  const { transport, recorded } = createTransport(options.clientIds);
   const rolls = options.rolls ?? [];
   const logs: Record<string, unknown>[] = [];
   const savedHistory: unknown[][] = [];
 
+  const profiles: import("@virtual-dm/shared").NpcProfile[] = [];
+  const savedProfiles: import("@virtual-dm/shared").NpcProfile[] = [];
+  let storedPlayerNotes: PlayerNotesFile = { schemaVersion: 1, records: [] };
+  const savedPlayerNotes: PlayerNotesFile[] = [];
   const orchestrator = createOrchestrator({
     adapter,
     transport,
@@ -123,10 +133,26 @@ function buildOrchestrator(options: {
       savedHistory.push(entries);
       return Promise.resolve();
     },
+    listProfiles: () => Promise.resolve(profiles.map((profile) => ({ ...profile }))),
+    saveProfile: (profile) => {
+      const existing = profiles.findIndex((candidate) => candidate.npcId === profile.npcId);
+      const copy = { ...profile };
+      if (existing >= 0) profiles[existing] = copy;
+      else profiles.push(copy);
+      savedProfiles.push({ ...copy });
+      return Promise.resolve();
+    },
+    getPlayerNotes: () => Promise.resolve(storedPlayerNotes),
+    savePlayerNotes: (notes) => {
+      storedPlayerNotes = notes;
+      savedPlayerNotes.push(notes);
+      return Promise.resolve();
+    },
+    noteOwnerForClient: options.noteOwnerForClient,
     logger: silentLogger,
   });
 
-  return { orchestrator, adapter, recorded, rolls, logs, savedHistory };
+  return { orchestrator, adapter, recorded, rolls, logs, savedHistory, profiles, savedProfiles, savedPlayerNotes };
 }
 
 describe("createOrchestrator", () => {
@@ -806,7 +832,7 @@ Ein Haendler.
       requestRoll: async () => { throw new Error("no roll"); },
       readAdventure: () => Promise.resolve(adventure),
       appendLog: (entry) => { logs.push(entry); return Promise.resolve(); },
-      getCampaign: () => Promise.resolve({ currentSceneId }),
+      getCampaign: () => Promise.resolve({ schemaVersion: 1, id: "x", name: "x", system: "dnd5e", systemVersion: "5.x", foundryVersion: "14.371", currentSceneId, beatProgress: [], createdAt: "2026-01-01T00:00:00.000Z" }),
       saveCurrentSceneId: async (sceneId) => { currentSceneId = sceneId; },
       logger: silentLogger,
     });
@@ -820,6 +846,71 @@ Ein Haendler.
     expect(notices(recorded).join(" ")).toContain("Nächste Szene");
     const states = recorded.flatMap((entry) => entry.message.type === "sceneState" ? [entry.message] : []);
     expect(states.at(-1)).toMatchObject({ sceneId: "s2" });
+  });
+});
+
+describe("player NPC notes", () => {
+  it("stores notes by stable player id, never in the public profile", async () => {
+    const { orchestrator, recorded, savedProfiles, savedPlayerNotes } = buildOrchestrator({
+      responses: [],
+      noteOwnerForClient: () => "user-1",
+    });
+    await orchestrator.load();
+
+    await orchestrator.updateNpcNote("cli_1", "brok", "Nach dem Gespräch mit Mara fragen.");
+
+    expect(savedProfiles.every((profile) => !("playerNote" in profile))).toBe(true);
+    expect(savedPlayerNotes.at(-1)?.records[0]).toMatchObject({
+      ownerId: "user-1",
+      npcId: "brok",
+      note: "Nach dem Gespräch mit Mara fragen.",
+    });
+
+    const privateMessage = recorded.filter((entry) => entry.message.type === "knownNpcs").at(-1)?.message;
+    expect(privateMessage?.type).toBe("knownNpcs");
+    if (privateMessage?.type === "knownNpcs") {
+      expect(privateMessage.npcs.find((npc) => npc.id === "brok")?.playerNote).toContain("Mara");
+      expect(JSON.stringify(privateMessage)).not.toContain("Hat die Karawane selbst verraten");
+    }
+  });
+
+  it("keeps notes after reconnect and never sends them to another player", async () => {
+    const { orchestrator, recorded } = buildOrchestrator({
+      responses: [],
+      clientIds: ["cli_1", "cli_2", "cli_3"],
+      noteOwnerForClient: (clientId) => (clientId === "cli_3" ? "user-2" : "user-1"),
+    });
+    await orchestrator.load();
+
+    await orchestrator.updateNpcNote("cli_1", "brok", "Nur für mich.");
+    const from = recorded.length;
+    orchestrator.sendSceneState();
+    const messages = recorded.slice(from).filter((entry) => entry.message.type === "knownNpcs");
+
+    const broadcast = messages.find((entry) => entry.clientId === null)?.message;
+    expect(broadcast?.type).toBe("knownNpcs");
+    if (broadcast?.type === "knownNpcs") {
+      expect(broadcast.npcs.every((npc) => npc.playerNote === "")).toBe(true);
+    }
+
+    const reconnected = messages.find((entry) => entry.clientId === "cli_2")?.message;
+    expect(reconnected?.type).toBe("knownNpcs");
+    if (reconnected?.type === "knownNpcs") {
+      expect(reconnected.npcs.find((npc) => npc.id === "brok")?.playerNote).toBe("Nur für mich.");
+    }
+    expect(messages.some((entry) => entry.clientId === "cli_3")).toBe(false);
+  });
+
+  it("rejects unknown NPC ids and clamps the note length", async () => {
+    const { orchestrator, recorded, savedPlayerNotes } = buildOrchestrator({ responses: [] });
+    await orchestrator.load();
+
+    await orchestrator.updateNpcNote("cli_1", "unknown", "notiz");
+    expect(savedPlayerNotes).toEqual([]);
+    expect(notices(recorded)).toContain("NPC nicht gefunden.");
+
+    await orchestrator.updateNpcNote("cli_1", "brok", "x".repeat(5000));
+    expect(savedPlayerNotes.at(-1)?.records[0]?.note).toHaveLength(4000);
   });
 });
 

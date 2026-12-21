@@ -40,6 +40,10 @@ export interface ApplyStateContext {
   profiles?: NpcProfile[];
   quests?: Quest[];
   publicText?: string;
+  /** Facts actually narrated this turn; only these may become new NPC knowledge. */
+  publicFactIds?: ReadonlySet<string>;
+  /** Texts gated by unreached beats; journal proposals must not include them. */
+  protectedFactTexts?: string[];
   turnId?: string;
   now?: () => Date;
 }
@@ -66,6 +70,7 @@ export function applyTurnState(
     quests: context.quests ?? [],
     scene: context.scene,
     publicText: context.publicText ?? "",
+    protectedFactTexts: context.protectedFactTexts ?? [],
     turnId: context.turnId ?? "turn-test",
     now: context.now ?? (() => new Date()),
   };
@@ -85,6 +90,7 @@ export function applyTurnState(
     presentIds: new Set(context.scene.presentNpcIds),
   };
   const factIds = new Set(context.facts.map((fact) => fact.id));
+  const publicFactIds = context.publicFactIds ?? new Set<string>();
   const changed = new Set<string>();
 
   for (const change of proposed.affinity ?? []) {
@@ -96,7 +102,7 @@ export function applyTurnState(
   }
 
   for (const change of proposed.knowledge ?? []) {
-    const applied = applyKnowledgeChange(change, context, index, factIds, result.warnings);
+    const applied = applyKnowledgeChange(change, context, index, factIds, publicFactIds, result.warnings);
     if (applied) {
       result.applied.knowledge.push(applied);
       changed.add(change.npcId);
@@ -204,6 +210,7 @@ function applyKnowledgeChange(
   context: ApplyStateContext,
   index: NpcIndex,
   factIds: Set<string>,
+  publicFactIds: ReadonlySet<string>,
   warnings: string[],
 ): KnowledgeChange | null {
   const npc = index.byId.get(change.npcId);
@@ -217,8 +224,13 @@ function applyKnowledgeChange(
     return null;
   }
 
-  // Only allow facts the NPC already references or that are known in campaign facts.
-  // (Campaign facts are already filtered by collectSceneFacts; this keeps it safe.)
+  // World facts and DM-side NPC knowledge must not turn into public knowledge.
+  // Only a fact actually narrated this turn may update an NPC's knowledge.
+  if (!publicFactIds.has(change.factId)) {
+    warnings.push(`Dropped knowledge change: fact "${change.factId}" was not publicly established.`);
+    return null;
+  }
+
   const existing = npc.knowledge.find((entry) => entry.factId === change.factId);
   if (existing) {
     if (existing.state === change.state) {

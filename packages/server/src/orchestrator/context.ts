@@ -30,6 +30,24 @@ export interface TurnSpeech {
   text: string;
 }
 
+export interface BeatBriefing {
+  id: string;
+  summary: string;
+  required: boolean;
+  reached: boolean;
+  triggerLabel: string;
+  unlockFactIds: string[];
+}
+
+export interface StallBriefing {
+  beatId: string;
+  summary: string;
+  turnsSinceProgress: number;
+  stallTurns: number;
+  npcAction: string;
+  npcName: string | null;
+}
+
 export interface TurnBriefing {
   campaignTitle: string;
   scene: Scene;
@@ -48,6 +66,11 @@ export interface TurnBriefing {
   /** Public NPC journal; never DM-only state. */
   profiles?: NpcProfile[];
   quests?: Quest[];
+  /** Scene progress beats (DM planning aid; never reveal protected outcomes). */
+  beats?: BeatBriefing[];
+  activeBeat?: BeatBriefing | null;
+  stall?: StallBriefing | null;
+  gatedFactIds?: string[];
 }
 
 /** The public slice used for an out-of-character answer. */
@@ -90,23 +113,29 @@ export interface AftermathBriefing {
   /** Public NPC journal; never DM-only state. */
   profiles?: NpcProfile[];
   quests?: Quest[];
+  beats?: BeatBriefing[];
+  activeBeat?: BeatBriefing | null;
+  stall?: StallBriefing | null;
+  gatedFactIds?: string[];
 }
 
 const HISTORY_WINDOW = 6;
 const HISTORY_TEXT_LIMIT = 500;
 
 /**
- * Select only the facts a present NPC has a stance on. Campaign facts that no
- * one in the scene knows stay out of the prompt.
+ * Select only facts a present NPC has a stance on. Facts gated by unreached plot
+ * beats are excluded so protected reveals cannot leak early.
  */
-export function collectSceneFacts(npcs: Npc[], facts: Fact[]): Fact[] {
+export function collectSceneFacts(
+  npcs: Npc[],
+  facts: Fact[],
+  gatedFactIds: ReadonlySet<string> = new Set<string>(),
+): Fact[] {
   const referenced = new Set<string>();
   for (const npc of npcs) {
-    for (const entry of npc.knowledge) {
-      referenced.add(entry.factId);
-    }
+    for (const entry of npc.knowledge) referenced.add(entry.factId);
   }
-  return facts.filter((fact) => referenced.has(fact.id));
+  return facts.filter((fact) => referenced.has(fact.id) && !gatedFactIds.has(fact.id));
 }
 
 /**
@@ -129,7 +158,7 @@ export function buildTurnBriefing(briefing: TurnBriefing): string {
     lines.push(`Location: ${scene.location}`);
   }
   if (scene.objective.length > 0) {
-    lines.push(`Objective: ${scene.objective}`);
+    lines.push(`Objective (internal, do not spoil): ${scene.objective}`);
   }
   if (scene.mood.length > 0) {
     lines.push(`Mood: ${scene.mood}`);
@@ -138,13 +167,16 @@ export function buildTurnBriefing(briefing: TurnBriefing): string {
     lines.push("", scene.description);
   }
   lines.push("");
+  appendBeatSection(lines, briefing.beats ?? [], briefing.activeBeat ?? null, briefing.stall ?? null);
+  appendFactSection(lines, facts);
 
   lines.push("# Present NPCs");
   if (npcs.length === 0) {
     lines.push("(none)");
   }
+  const gated = new Set(briefing.gatedFactIds ?? []);
   for (const npc of npcs) {
-    lines.push(...describeNpc(npc, pc.name, pcId, facts));
+    lines.push(...describeNpc(npc, pc.name, pcId, facts, gated));
   }
   lines.push("");
 
@@ -200,7 +232,7 @@ export function buildAftermathBriefing(briefing: AftermathBriefing): string {
     lines.push(`Location: ${scene.location}`);
   }
   if (scene.objective.length > 0) {
-    lines.push(`Objective: ${scene.objective}`);
+    lines.push(`Objective (internal, do not spoil): ${scene.objective}`);
   }
   if (scene.mood.length > 0) {
     lines.push(`Mood: ${scene.mood}`);
@@ -209,13 +241,16 @@ export function buildAftermathBriefing(briefing: AftermathBriefing): string {
     lines.push("", scene.description);
   }
   lines.push("");
+  appendBeatSection(lines, briefing.beats ?? [], briefing.activeBeat ?? null, briefing.stall ?? null);
+  appendFactSection(lines, facts);
 
   lines.push("# Present NPCs");
   if (npcs.length === 0) {
     lines.push("(none)");
   }
+  const gated = new Set(briefing.gatedFactIds ?? []);
   for (const npc of npcs) {
-    lines.push(...describeNpc(npc, pc.name, pcId, facts));
+    lines.push(...describeNpc(npc, pc.name, pcId, facts, gated));
   }
   lines.push("");
 
@@ -325,7 +360,49 @@ export function buildOocBriefing(briefing: OocBriefing): string {
   return lines.join("\n").trim();
 }
 
+/** Facts that are available in the current beat slice, never gated ones. */
+function appendFactSection(lines: string[], facts: Fact[]): void {
+  if (facts.length === 0) return;
+  lines.push("# Available facts (already established or reachable in this beat)");
+  for (const fact of facts.slice(0, 50)) {
+    lines.push(`- ${fact.id}${fact.secret ? " [secret]" : ""}: ${clip(fact.text, 500)}`);
+  }
+  lines.push("");
+}
+
 /** Public-only PC notes. Never include DM-only NPC state or secrets here. */
+function appendBeatSection(
+  lines: string[],
+  beats: BeatBriefing[],
+  activeBeat: BeatBriefing | null,
+  stall: StallBriefing | null,
+): void {
+  if (beats.length === 0) return;
+  lines.push("# Plot beats (internal)");
+  for (const beat of beats) {
+    const status = beat.reached ? "reached" : "open";
+    const req = beat.required ? "required" : "optional";
+    lines.push(`- [${status}/${req}] ${beat.id}: ${beat.summary} (trigger: ${beat.triggerLabel})`);
+    if (beat.unlockFactIds.length > 0) {
+      lines.push(`  unlocks when reached: ${beat.unlockFactIds.join(", ")}`);
+    }
+  }
+  if (activeBeat) {
+    lines.push(`Active beat: ${activeBeat.id} - ${activeBeat.summary}`);
+    lines.push("Never reveal or confirm gated/protected facts before their beat trigger is reached.");
+  } else {
+    lines.push("All defined beats are reached.");
+  }
+  if (stall) {
+    const who = stall.npcName ? stall.npcName : "A present NPC";
+    lines.push("");
+    lines.push("# Stall nudge (use now, spoiler-safe)");
+    lines.push(`No required beat progress for ${stall.turnsSinceProgress} turns (threshold ${stall.stallTurns}).`);
+    lines.push(`Have ${who} do this now to move toward beat "${stall.beatId}" (no protected reveal): ${stall.npcAction}`);
+  }
+  lines.push("");
+}
+
 function appendPublicJournal(lines: string[], profiles: NpcProfile[], quests: Quest[]): void {
   const relevant = profiles.filter(
     (profile) =>
@@ -413,7 +490,13 @@ function appendHistory(lines: string[], history: TurnHistoryEntry[]): void {
   });
 }
 
-function describeNpc(npc: Npc, pcName: string, pcId: string, facts: Fact[]): string[] {
+function describeNpc(
+  npc: Npc,
+  pcName: string,
+  pcId: string,
+  facts: Fact[],
+  gatedFactIds: ReadonlySet<string> = new Set<string>(),
+): string[] {
   const lines: string[] = [`## ${npc.name} (id: ${npc.id})`];
   lines.push(`Occupation: ${npc.ogas.occupation || "(unspecified)"}`);
   lines.push(`Goal: ${npc.ogas.goal || "(unspecified)"}`);
@@ -436,23 +519,20 @@ function describeNpc(npc: Npc, pcName: string, pcId: string, facts: Fact[]): str
     }
   }
 
-  if (npc.knowledge.length > 0) {
+  const visibleKnowledge = npc.knowledge.filter((entry) => !gatedFactIds.has(entry.factId));
+  if (visibleKnowledge.length > 0) {
     lines.push("Knowledge:");
-    for (const entry of npc.knowledge) {
+    for (const entry of visibleKnowledge) {
       const fact = facts.find((candidate) => candidate.id === entry.factId);
-      const text = fact === undefined ? "(unknown fact)" : fact.text;
+      const text = fact === undefined ? "(unknown/gated fact)" : fact.text;
       const secret = fact?.secret === true ? " [secret]" : "";
       const source = entry.source === undefined ? "" : ` (source: ${entry.source})`;
       lines.push(`- ${entry.factId}${secret}: ${entry.state} — ${text}${source}`);
     }
   }
 
-  if (npc.secrets.length > 0) {
-    lines.push("DM-only secrets (do not reveal unless the fiction earns it):");
-    for (const secret of npc.secrets) {
-      lines.push(`- ${secret}`);
-    }
-  }
+  // NPC secrets stay on disk as DM authoring notes; protected world facts are
+  // never given to the model before their beat/trigger is reached.
 
   lines.push("");
   return lines;
