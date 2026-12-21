@@ -123,6 +123,7 @@ declare const game: {
     readonly contents: FoundryChatMessage[];
   };
   user: {
+    readonly id: string;
     readonly name: string;
     readonly isGM: boolean;
     readonly character: FoundryActor | null;

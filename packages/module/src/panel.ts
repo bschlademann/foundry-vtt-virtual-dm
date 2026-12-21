@@ -36,6 +36,7 @@ export interface PanelHandlers {
   startScene(): void;
   /** Returns false when the decision could not be sent. */
   checkDecision(requestId: string, choice: RollChoice): boolean;
+  saveNpcNote?(npcId: string, note: string): void;
 }
 
 const STATE_LABELS: Record<ConnectionState, string> = {
@@ -282,6 +283,15 @@ export class VirtualDmPanel extends foundry.applications.api.ApplicationV2 {
           void this.render();
         }
       });
+
+    root.querySelector<HTMLButtonElement>("[data-vdm-action='save-note']")?.addEventListener("click", (event) => {
+      const btn = event.currentTarget as HTMLButtonElement;
+      const npcId = btn.dataset.vdmNoteId;
+      if (!npcId) return;
+      const ta = root.querySelector<HTMLTextAreaElement>(`textarea[data-vdm-note="${CSS.escape(npcId)}"]`);
+      this.#handlers.saveNpcNote?.(npcId, ta?.value ?? "");
+      this.appendLog("Notiz gespeichert.");
+    });
 
     root
       .querySelector<HTMLButtonElement>("[data-vdm-action='check']")
@@ -530,6 +540,19 @@ export class VirtualDmPanel extends foundry.applications.api.ApplicationV2 {
     return color;
   }
 
+  #npcInfo(speaker: string): string | null {
+    const npc = this.#view.knownNpcs.find((candidate) => candidate.name === speaker);
+    if (!npc) return null;
+    const parts: string[] = [];
+    if (npc.occupation) parts.push(npc.occupation);
+    if (npc.appearance) parts.push(npc.appearance);
+    if (npc.isStub) parts.push("(nur erwähnt)");
+    const relations = npc.relations.slice(0, 4).map((r) => `${r.label}: ${r.targetName}`);
+    if (relations.length > 0) parts.push(`Beziehungen: ${relations.join(", ")}`);
+    if (npc.knowledge.length > 0) parts.push(`Bekannt: ${npc.knowledge.slice(-2).map((k) => k.text).join(" | ")}`);
+    return parts.join(" — ") || null;
+  }
+
   #buildOfferHtml(): string {
     const offer = this.#offer;
     if (offer === null) {
@@ -562,32 +585,25 @@ export class VirtualDmPanel extends foundry.applications.api.ApplicationV2 {
   #buildJournalHtml(knownNpcs: KnownNpc[]): string {
     const selected = knownNpcs.find((npc) => npc.id === this.#selectedNpcId) ?? null;
     if (selected !== null) {
-      const aliases =
-        selected.aliases.length > 0
-          ? `<p><strong>Auch genannt:</strong> ${selected.aliases.map((alias) => escapeHtml(alias)).join(", ")}</p>`
-          : "";
-      const appearance =
-        selected.appearance.length > 0
-          ? `<p>${escapeHtml(selected.appearance)}</p>`
-          : `<p class="vdm-journal-empty">Noch nicht beschrieben.</p>`;
-      const knowledge =
-        selected.knowledge.length > 0
-          ? selected.knowledge
-              .map(
-                (entry) =>
-                  `<li>${escapeHtml(entry.text)}<small>${escapeHtml(formatSeen(entry.at, entry.sceneId))}</small></li>`,
-              )
-              .join("")
-          : `<li class="vdm-journal-empty">Noch nichts öffentlich bekannt.</li>`;
-      const quests =
-        selected.quests.length > 0
-          ? selected.quests
-              .map(
-                (quest) =>
-                  `<li>${escapeHtml(quest.title)} <small>(${escapeHtml(quest.status)})</small></li>`,
-              )
-              .join("")
-          : `<li class="vdm-journal-empty">Keine verknüpften Quests.</li>`;
+      const aliases = selected.aliases.length > 0
+        ? `<p><strong>Auch genannt:</strong> ${selected.aliases.map((alias) => escapeHtml(alias)).join(", ")}</p>`
+        : "";
+      const occupation = selected.occupation
+        ? `<p class="vdm-journal-meta">${escapeHtml(selected.occupation)}</p>`
+        : "";
+      const appearance = selected.appearance.length > 0
+        ? `<p>${escapeHtml(selected.appearance)}</p>`
+        : `<p class="vdm-journal-empty">Noch nicht beschrieben.</p>`;
+      const relations = selected.relations.length > 0
+        ? selected.relations.map((rel) => `<li>${escapeHtml(rel.label)}: <strong>${escapeHtml(rel.targetName)}</strong> <small>(${escapeHtml(rel.attitude)})</small></li>`).join("")
+        : `<li class="vdm-journal-empty">Keine öffentlich bekannten Beziehungen.</li>`;
+      const knowledge = selected.knowledge.length > 0
+        ? selected.knowledge.map((entry) => `<li>${escapeHtml(entry.text)}<small>${escapeHtml(formatSeen(entry.at, entry.sceneId))}</small></li>`).join("")
+        : `<li class="vdm-journal-empty">Noch nichts öffentlich bekannt.</li>`;
+      const quests = selected.quests.length > 0
+        ? selected.quests.map((quest) => `<li>${escapeHtml(quest.title)} <small>(${escapeHtml(quest.status)})</small></li>`).join("")
+        : `<li class="vdm-journal-empty">Keine verknüpften Quests.</li>`;
+      const stub = selected.isStub ? `<p class="vdm-journal-empty"><em>Nur erwähnt (noch nicht persönlich getroffen).</em></p>` : "";
 
       return `
         <div class="vdm-journal vdm-journal--detail">
@@ -596,14 +612,21 @@ export class VirtualDmPanel extends foundry.applications.api.ApplicationV2 {
             <strong>${escapeHtml(selected.name)}</strong>
           </div>
           ${selected.img ? `<img class="vdm-journal-img" src="${escapeHtml(selected.img)}" alt="" />` : ""}
+          ${occupation}
+          ${stub}
           ${appearance}
           ${aliases}
-          <p><strong>Erste Begegnung:</strong> ${escapeHtml(formatSeen(selected.firstSeenAt, selected.firstSeenScene))}</p>
-          <p><strong>Zuletzt gesehen:</strong> ${escapeHtml(formatSeen(selected.lastSeenAt, selected.lastSeenScene))}</p>
+          ${selected.isStub ? "" : `<p><strong>Erste Begegnung:</strong> ${escapeHtml(formatSeen(selected.firstSeenAt, selected.firstSeenScene))}</p>`}
+          ${selected.isStub ? "" : `<p><strong>Zuletzt gesehen:</strong> ${escapeHtml(formatSeen(selected.lastSeenAt, selected.lastSeenScene))}</p>`}
+          <p><strong>Beziehungen (öffentlich):</strong></p>
+          <ul class="vdm-journal-list">${relations}</ul>
           <p><strong>Was ich weiß:</strong></p>
           <ul class="vdm-journal-list">${knowledge}</ul>
           <p><strong>Quests:</strong></p>
           <ul class="vdm-journal-list">${quests}</ul>
+          <p><strong>Eigene Notiz:</strong></p>
+          <textarea class="vdm-note" data-vdm-note="${escapeHtml(selected.id)}" rows="4" placeholder="Private Notiz (nur für dich, kein DM-Wissen)">${escapeHtml(selected.playerNote ?? "")}</textarea>
+          <div class="vdm-note-actions"><button type="button" data-vdm-action="save-note" data-vdm-note-id="${escapeHtml(selected.id)}">Notiz speichern</button></div>
         </div>
       `;
     }
@@ -613,12 +636,11 @@ export class VirtualDmPanel extends foundry.applications.api.ApplicationV2 {
     }
 
     const items = knownNpcs
-      .map(
-        (npc) =>
-          `<button type="button" class="vdm-journal-item" data-vdm-npc="${escapeHtml(npc.id)}">` +
-          `<span>${escapeHtml(npc.name)}</span>` +
-          `<small>${escapeHtml(formatSeen(npc.lastSeenAt, npc.lastSeenScene))}</small>` +
-          `</button>`,
+      .map((npc) =>
+        `<button type="button" class="vdm-journal-item" data-vdm-npc="${escapeHtml(npc.id)}">` +
+        `<span>${escapeHtml(npc.name)}${npc.isStub ? " <small>(erwähnt)</small>" : ""}</span>` +
+        `<small>${escapeHtml(formatSeen(npc.lastSeenAt, npc.lastSeenScene))}</small>` +
+        `</button>`,
       )
       .join("");
 
@@ -650,12 +672,14 @@ export class VirtualDmPanel extends foundry.applications.api.ApplicationV2 {
               const prefix = speaker === undefined ? "" : `[${speaker}] `;
               const body =
                 speaker !== undefined && text.startsWith(prefix) ? text.slice(prefix.length) : text;
+              const info = speaker ? this.#npcInfo(speaker) : null;
+              const titleAttr = info ? ` title="${escapeHtml(info)}"` : "";
               const label =
                 speaker === undefined || color === null
                   ? ""
-                  : `<span class="vdm-speaker" style="color:${color}">[${escapeHtml(speaker)}]</span> `;
+                  : `<span class="vdm-speaker" style="color:${color}"${titleAttr}>[${escapeHtml(speaker)}]</span> `;
               const style = color === null ? "" : ` style="border-left-color:${color}"`;
-              return `<li${style}><time>${time}</time>${label}<span class="vdm-log-text">${escapeHtml(body)}</span></li>`;
+              return `<li${style}><time>${time}</time>${label}<span class="vdm-log-text"${speaker && !label ? titleAttr : ""}>${escapeHtml(body)}</span></li>`;
             })
             .join("")
         : `<li class="vdm-empty">Noch keine Ereignisse.</li>`;

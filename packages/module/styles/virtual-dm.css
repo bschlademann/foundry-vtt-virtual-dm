@@ -107,6 +107,16 @@
   font-weight: 600;
 }
 
+.virtual-dm .vdm-log .vdm-speaker[title] {
+  cursor: help;
+  text-decoration: underline dotted rgba(255,255,255,0.35);
+  text-underline-offset: 2px;
+}
+
+.virtual-dm .vdm-log .vdm-speaker[title]:hover {
+  text-decoration-color: currentColor;
+}
+
 .virtual-dm .vdm-log time {
   margin-right: 6px;
   color: #8b93a3;
@@ -406,4 +416,29 @@
   opacity: 0.6;
   font-size: 10px;
   white-space: nowrap;
+}
+
+.virtual-dm .vdm-journal-meta {
+  margin: 0 0 8px;
+  opacity: 0.8;
+  font-style: italic;
+}
+
+.virtual-dm .vdm-note {
+  width: 100%;
+  min-height: 72px;
+  margin: 4px 0 8px;
+  padding: 6px;
+  border: 1px solid rgba(255,255,255,0.15);
+  border-radius: 4px;
+  background: rgba(0,0,0,0.2);
+  color: #dfe3ea;
+  resize: vertical;
+  font: inherit;
+}
+
+.virtual-dm .vdm-note-actions {
+  display: flex;
+  justify-content: flex-end;
+  margin-bottom: 8px;
 }

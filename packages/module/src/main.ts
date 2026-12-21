@@ -85,6 +85,7 @@ function ensureClient(): VirtualDmSocket {
     client: {
       name: "foundry-module",
       version: MODULE_VERSION,
+      playerId: game.user.id,
       foundryVersion: game.version,
       systemId: game.system.id,
       systemVersion: game.system.version,
@@ -173,6 +174,15 @@ function startScene(): void {
 
   panel?.clearCheckOffer();
   log("Szene wird eröffnet …");
+}
+
+function saveNpcNote(npcId: string, note: string): void {
+  const client = socket;
+  if (!client || !client.connected) {
+    log("Nicht verbunden – Notiz nicht gespeichert.");
+    return;
+  }
+  client.send({ type: "updateNpcNote", npcId, note });
 }
 
 /**
@@ -405,6 +415,7 @@ function ensurePanel(): VirtualDmPanel {
     requestCheck,
     startScene,
     checkDecision: sendCheckDecision,
+    saveNpcNote,
   });
   refreshPanel();
   return panel;
