@@ -8,7 +8,7 @@ import { z } from "zod";
  * module never trusts the server, so both directions are validated.
  */
 
-export const PROTOCOL_VERSION = 5 as const;
+export const PROTOCOL_VERSION = 6 as const;
 
 const versionString = z.string().min(1).max(64);
 const idString = z.string().min(1).max(128);
@@ -84,8 +84,7 @@ export const RollModeSchema = z.enum(["normal", "advantage", "disadvantage"]);
 export type RollMode = z.infer<typeof RollModeSchema>;
 
 /** Player decision on an offered check. `cancel` declines it without rolling. */
-export const RollChoiceSchema = z.enum(["normal", "advantage", "disadvantage", "cancel"]);
-export type RollChoice = z.infer<typeof RollChoiceSchema>;
+export const CheckDecisionChoiceSchema = z.enum(["roll", "cancel"]);
 
 /* ------------------------------------------------------------------ */
 /* Player character sheet (normalised view, never the raw actor)       */
@@ -227,7 +226,7 @@ export const RequestCheckMessageSchema = z
 export const CheckDecisionMessageSchema = z.object({
   type: z.literal("checkDecision"),
   requestId: idString,
-  choice: RollChoiceSchema,
+  choice: CheckDecisionChoiceSchema,
 });
 
 /** The module reports what Foundry actually rolled. It never reports success. */
@@ -277,6 +276,7 @@ export type PlayerActionMessage = z.infer<typeof PlayerActionMessageSchema>;
 export type StartSceneMessage = z.infer<typeof StartSceneMessageSchema>;
 export type RequestCheckMessage = z.infer<typeof RequestCheckMessageSchema>;
 export type CheckDecisionMessage = z.infer<typeof CheckDecisionMessageSchema>;
+export type CheckDecisionChoice = z.infer<typeof CheckDecisionChoiceSchema>;
 export type CheckResultMessage = z.infer<typeof CheckResultMessageSchema>;
 export type CheckErrorMessage = z.infer<typeof CheckErrorMessageSchema>;
 
@@ -315,8 +315,9 @@ export const RollCheckMessageSchema = z.object({
 });
 
 /**
- * A check the model proposed. The panel offers buttons for normal, advantage,
- * disadvantage and cancel; the actual roll starts only after `checkDecision`.
+ * A check the model proposed. The server fixes `mode` (DM adjudication); the
+ * panel only offers "roll" and "cancel". The offer lives until decision,
+ * cancellation, a new action, scene start or disconnect.
  */
 export const CheckOfferMessageSchema = z.object({
   type: z.literal("checkOffer"),
@@ -327,8 +328,8 @@ export const CheckOfferMessageSchema = z.object({
   dc: z.number().int(),
   label: labelString,
   reason: z.string().max(200),
-  /** ISO timestamp; after this the offer is rejected even if still shown. */
-  expiresAt: z.iso.datetime(),
+  /** Server-determined roll mode; the player cannot override it. */
+  mode: RollModeSchema,
 });
 
 export const ChatSpeakerSchema = z.object({

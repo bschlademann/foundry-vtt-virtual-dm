@@ -1,10 +1,10 @@
-import type { Turn } from "@virtual-dm/shared";
+import type { TurnInput } from "@virtual-dm/shared";
 
 import { DEFAULT_FALLBACK_TURN } from "./turn";
 import type { LlmAdapter, LlmRequest } from "./types";
 
 export type MockScript =
-  Array<string | Turn> | ((request: LlmRequest, call: number) => string | Turn);
+  Array<string | TurnInput> | ((request: LlmRequest, call: number) => string | TurnInput);
 
 export interface MockAdapterOptions {
   /** Replies in order; the last one repeats. Defaults to a safe turn. */

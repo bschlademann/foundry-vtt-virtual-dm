@@ -1,6 +1,6 @@
 import { readFile } from "node:fs/promises";
 
-import { NpcSchema, type Turn } from "@virtual-dm/shared";
+import { NpcSchema, type TurnInput } from "@virtual-dm/shared";
 import { describe, expect, it } from "vitest";
 
 import { parseAdventure, resolvePcReferences } from "../adventure/parser";
@@ -27,7 +27,7 @@ async function tavern() {
 describe("acceptTurn", () => {
   it("keeps known, present NPCs and drops everyone else", async () => {
     const { scene, npcs } = await tavern();
-    const turn: Turn = {
+    const turn: TurnInput = {
       narration: "  Brok hebt den Kopf.  ",
       dialogue: [
         { npcId: "brok", text: "  Was willst du?  " },
@@ -50,7 +50,7 @@ describe("acceptTurn", () => {
 
   it("clamps the DC and fills in a default reason", async () => {
     const { scene, npcs } = await tavern();
-    const turn: Turn = {
+    const turn: TurnInput = {
       narration: "Du stemmst dich gegen die Tür.",
       dialogue: [],
       check: { type: "ability", ability: "str", dc: 99, reason: "   " },
@@ -65,13 +65,14 @@ describe("acceptTurn", () => {
       dc: 30,
       reason: "Stärke gegen SG 30",
       label: "Stärke",
+      mode: "normal",
     });
     expect(accepted.warnings).toContain("Clamped check DC 99 to 30.");
   });
 
   it("accepts a minimal check without warnings", async () => {
     const { scene, npcs } = await tavern();
-    const turn: Turn = {
+    const turn: TurnInput = {
       narration: "Mara mustert dich.",
       dialogue: [],
       check: { type: "skill", skill: "per", dc: 13, reason: "Mara überzeugen" },
@@ -85,7 +86,7 @@ describe("acceptTurn", () => {
 
   it("offers a canonical check for a hesitant influence request", async () => {
     const { scene, npcs } = await tavern();
-    const turn: Turn = {
+    const turn: TurnInput = {
       narration: "Aelin bittet Brok um eine kleine Auskunft.",
       dialogue: [],
       influence: {
@@ -117,7 +118,7 @@ describe("acceptTurn", () => {
     const edge = brok.relationships[0];
     if (edge === undefined) throw new Error("Brok has no relationship");
     edge.disposition = "friendly";
-    const turn: Turn = {
+    const turn: TurnInput = {
       narration: "Aelin bittet um einen kleinen Gefallen.",
       dialogue: [],
       influence: { npcId: "brok", interaction: "per", feasibility: "willing", risk: "minor" },
@@ -137,7 +138,7 @@ describe("acceptTurn", () => {
     const edge = brok.relationships[0];
     if (edge === undefined) throw new Error("Brok has no relationship");
     edge.disposition = "hostile";
-    const turn: Turn = {
+    const turn: TurnInput = {
       narration: "Aelin spricht Brok trotz Feindschaft an.",
       dialogue: [],
       influence: { npcId: "brok", interaction: "per", feasibility: "willing", risk: "none" },
@@ -157,7 +158,7 @@ describe("acceptTurn", () => {
     const edge = brok.relationships[0];
     if (edge === undefined) throw new Error("Brok has no relationship");
     edge.disposition = "friendly";
-    const turn: Turn = {
+    const turn: TurnInput = {
       narration: "Brok hilft ohne Zögern.",
       dialogue: [],
       influence: { npcId: "brok", interaction: "per", feasibility: "hesitant", risk: "none" },
@@ -172,7 +173,7 @@ describe("acceptTurn", () => {
 
   it("drops the check for an unwilling influence request", async () => {
     const { scene, npcs } = await tavern();
-    const turn: Turn = {
+    const turn: TurnInput = {
       narration: "Brok weigert sich.",
       dialogue: [],
       influence: { npcId: "brok", interaction: "per", feasibility: "hesitant", risk: "significant" },

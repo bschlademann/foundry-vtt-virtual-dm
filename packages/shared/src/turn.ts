@@ -11,6 +11,7 @@ import {
   ABILITY_LABELS_DE,
   AbilityKeySchema,
   CheckKindSchema,
+  RollModeSchema,
   SKILL_LABELS_DE,
   SkillKeySchema,
 } from "./protocol";
@@ -44,6 +45,8 @@ export const TurnCheckSchema = z
     ability: AbilityKeySchema.nullish(),
     dc: z.number().int(),
     reason: z.string().max(200).default(""),
+    /** DM-adjudicated circumstance; the server validates it, the player cannot set it. */
+    rollMode: RollModeSchema.default("normal"),
   })
   .refine(
     (value) => (value.type === "skill" ? value.skill !== undefined : value.ability !== undefined),
@@ -159,6 +162,8 @@ export const TurnSchema = z.object({
 });
 
 export type Turn = z.infer<typeof TurnSchema>;
+/** Model-shaped turn; defaulted fields may be omitted. */
+export type TurnInput = z.input<typeof TurnSchema>;
 
 /**
  * The model's second pass after a check has been rolled.

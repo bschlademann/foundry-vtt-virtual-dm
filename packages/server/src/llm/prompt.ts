@@ -54,6 +54,7 @@ export function buildSystemPrompt(options: DmPromptOptions = {}): string {
     "- In an established combat/tactical situation, reactions should follow role, training, courage and current threat rather than generic shock.",
     "- Omit `check`/`state` (or send null) when no check or state change is warranted.",
     "- When you propose a check, describe only the attempt and the tension; never its outcome.",
+    "- Set `check.rollMode` from the circumstances as the DM: `normal`, `advantage` or `disadvantage` (default `normal`). The server validates it; the player cannot choose it.",
     "",
     `Skill keys for checks: ${skillWhitelist()}.`,
     `Ability keys for checks: ${abilityWhitelist()}.`,

@@ -120,7 +120,7 @@ async function startTestServer() {
       {
         narration: "Brok mustert dich von oben bis unten.",
         dialogue: [],
-        check: { type: "skill", skill: "itm", dc: 99, reason: "Brok einschüchtern" },
+        check: { type: "skill", skill: "itm", dc: 99, reason: "Brok einschüchtern", rollMode: "advantage" },
       },
       {
         narration: "Brok hebt den Krug und nickt.",
@@ -208,9 +208,10 @@ describe("orchestrator integration", () => {
       skill: "itm",
       dc: 30,
       label: "Einschüchtern",
+      mode: "advantage",
     });
 
-    wire.send({ type: "checkDecision", requestId: offer.requestId, choice: "advantage" });
+    wire.send({ type: "checkDecision", requestId: offer.requestId, choice: "roll" });
 
     const rollRequest = await wire.waitFor("rollCheck");
     expect(rollRequest).toMatchObject({

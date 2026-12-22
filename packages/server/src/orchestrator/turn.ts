@@ -10,9 +10,11 @@ import {
   type InfluenceRisk,
   type Npc,
   type PcSheet,
+  type RollMode,
   type Scene,
   type SkillKey,
-  type Turn,
+  TurnSchema,
+  type TurnInput,
 } from "@virtual-dm/shared";
 
 export const DM_ALIAS = "Spielleiter";
@@ -29,6 +31,8 @@ export interface AcceptedCheck {
   dc: number;
   reason: string;
   label: string;
+  /** Server-adjudicated roll mode; the panel only offers roll/cancel. */
+  mode: RollMode;
 }
 
 /** Server-resolved social request; the model's proposal is never authoritative. */
@@ -58,11 +62,12 @@ export interface AcceptedTurn {
  * `hesitant` requests produce a check offer.
  */
 export function acceptTurn(
-  turn: Turn,
+  input: TurnInput,
   scene: Scene,
   npcs: Npc[],
   pcId?: string,
 ): AcceptedTurn {
+  const turn = TurnSchema.parse(input);
   const warnings: string[] = [];
   const byId = new Map(npcs.map((npc) => [npc.id, npc]));
   const present = new Set(scene.presentNpcIds);
@@ -106,6 +111,7 @@ export function acceptTurn(
         dc,
         label,
         reason: reason.length > 0 ? reason : `${label} gegen SG ${dc}`,
+        mode: turn.check.rollMode ?? "normal",
       };
     }
   }
@@ -157,6 +163,7 @@ export function acceptTurn(
           dc: resolved.dc as number,
           label,
           reason,
+          mode: turn.check?.rollMode ?? "normal",
         };
       }
     }

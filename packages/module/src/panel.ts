@@ -4,9 +4,9 @@ import {
   isDmAlias,
   listMentionLabels,
   type ActiveMention,
+  type CheckDecisionChoice,
   type CheckOfferMessage,
   type KnownNpc,
-  type RollChoice,
   type SceneNpc,
 } from "@virtual-dm/shared";
 
@@ -35,7 +35,7 @@ export interface PanelHandlers {
   requestCheck(): void;
   startScene(): void;
   /** Returns false when the decision could not be sent. */
-  checkDecision(requestId: string, choice: RollChoice): boolean;
+  checkDecision(requestId: string, choice: CheckDecisionChoice): boolean;
   saveNpcNote?(npcId: string, note: string): void;
 }
 
@@ -136,7 +136,6 @@ export class VirtualDmPanel extends foundry.applications.api.ApplicationV2 {
   #mentionIndex = 0;
 
   #offer: CheckOfferMessage | null = null;
-  #offerTimer: number | null = null;
   #speakerColors = new Map<string, string>();
   #colorIndex = 0;
 
@@ -155,23 +154,7 @@ export class VirtualDmPanel extends foundry.applications.api.ApplicationV2 {
   }
 
   setCheckOffer(offer: CheckOfferMessage): void {
-    if (this.#offerTimer !== null) {
-      window.clearTimeout(this.#offerTimer);
-    }
-
     this.#offer = offer;
-    const remaining = Date.parse(offer.expiresAt) - Date.now();
-    this.#offerTimer = window.setTimeout(
-      () => {
-        this.#offer = null;
-        this.#offerTimer = null;
-        if (this.rendered) {
-          void this.render();
-        }
-      },
-      Math.max(0, Math.min(remaining, 86_400_000)),
-    );
-
     if (this.rendered) {
       void this.render();
     }
@@ -180,10 +163,6 @@ export class VirtualDmPanel extends foundry.applications.api.ApplicationV2 {
   clearCheckOffer(requestId?: string): void {
     if (requestId !== undefined && this.#offer?.requestId !== requestId) {
       return;
-    }
-    if (this.#offerTimer !== null) {
-      window.clearTimeout(this.#offerTimer);
-      this.#offerTimer = null;
     }
     this.#offer = null;
     if (this.rendered) {
@@ -309,7 +288,7 @@ export class VirtualDmPanel extends foundry.applications.api.ApplicationV2 {
 
     root.querySelectorAll<HTMLButtonElement>("[data-vdm-check-choice]").forEach((button) => {
       button.addEventListener("click", () => {
-        const choice = button.dataset.vdmCheckChoice as RollChoice | undefined;
+        const choice = button.dataset.vdmCheckChoice as CheckDecisionChoice | undefined;
         const offer = this.#offer;
         if (choice === undefined || offer === null) {
           return;
@@ -609,20 +588,25 @@ export class VirtualDmPanel extends foundry.applications.api.ApplicationV2 {
         ? `<div class="vdm-offer-reason">${escapeHtml(offer.reason)}</div>`
         : "";
 
+    const modeLabel =
+      offer.mode === "advantage"
+        ? "Vorteil (DM)"
+        : offer.mode === "disadvantage"
+          ? "Nachteil (DM)"
+          : "Normal (DM)";
+
     return `
       <div class="vdm-offer" role="group" aria-label="Check-Angebot">
         <div class="vdm-offer-head">
           <strong>${escapeHtml(offer.label)}</strong>
-          <span>gegen SG ${offer.dc}</span>
+          <span>gegen SG ${offer.dc} · ${modeLabel}</span>
         </div>
         ${reason}
         <div class="vdm-offer-buttons">
-          <button type="button" data-vdm-check-choice="normal">Normal</button>
-          <button type="button" data-vdm-check-choice="advantage">Vorteil</button>
-          <button type="button" data-vdm-check-choice="disadvantage">Nachteil</button>
+          <button type="button" data-vdm-check-choice="roll">Würfeln</button>
           <button type="button" class="vdm-offer-cancel" data-vdm-check-choice="cancel">Abbrechen</button>
         </div>
-        <div class="vdm-offer-hint">Würfelwahl – der Wurf startet erst danach.</div>
+        <div class="vdm-offer-hint">Der Modus wird vom Spielleiter festgelegt.</div>
       </div>
     `;
   }

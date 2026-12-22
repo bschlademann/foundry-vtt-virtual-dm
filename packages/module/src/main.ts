@@ -1,9 +1,9 @@
 import {
   parseComposerInput,
   resolveComposerTargets,
+  type CheckDecisionChoice,
   type KnownNpc,
   type RollCheckMessage,
-  type RollChoice,
   type SceneNpc,
   type ServerMessage,
 } from "@virtual-dm/shared";
@@ -231,7 +231,7 @@ function sendAction(text: string): boolean {
   return true;
 }
 
-function sendCheckDecision(requestId: string, choice: RollChoice): boolean {
+function sendCheckDecision(requestId: string, choice: CheckDecisionChoice): boolean {
   const client = socket;
   if (!client || !client.connected) {
     log("Nicht verbunden – Würfelwahl nicht gesendet.");
@@ -245,9 +245,7 @@ function sendCheckDecision(requestId: string, choice: RollChoice): boolean {
   }
 
   if (choice !== "cancel") {
-    const label =
-      choice === "advantage" ? "Vorteil" : choice === "disadvantage" ? "Nachteil" : "normal";
-    log(`Würfelwahl: ${label}.`);
+    log("Wurf bestätigt.");
   }
   return true;
 }

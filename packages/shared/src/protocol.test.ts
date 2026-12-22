@@ -146,9 +146,11 @@ describe("ClientMessageSchema", () => {
     expect(ClientMessageSchema.parse(message)).toEqual(message);
   });
 
-  it("accepts a roll choice for an offered check", () => {
-    const message = { type: "checkDecision", requestId: "offer-1", choice: "disadvantage" };
-    expect(ClientMessageSchema.parse(message)).toEqual(message);
+  it("accepts a roll or cancel decision for an offered check", () => {
+    const roll = { type: "checkDecision", requestId: "offer-1", choice: "roll" };
+    const cancel = { type: "checkDecision", requestId: "offer-1", choice: "cancel" };
+    expect(ClientMessageSchema.parse(roll)).toEqual(roll);
+    expect(ClientMessageSchema.parse(cancel)).toEqual(cancel);
   });
 
   it("rejects an unknown roll choice", () => {
@@ -226,7 +228,7 @@ describe("ServerMessageSchema", () => {
     expect(ServerMessageSchema.parse(roll)).toEqual(roll);
   });
 
-  it("accepts a check offer with an expiry", () => {
+  it("accepts a check offer with a server-determined roll mode", () => {
     const offer = {
       type: "checkOffer",
       requestId: "offer-1",
@@ -236,9 +238,12 @@ describe("ServerMessageSchema", () => {
       dc: 14,
       label: "Einschüchtern",
       reason: "Brok einschüchtern",
-      expiresAt: "2026-12-11T12:00:00.000Z",
+      mode: "advantage",
     };
     expect(ServerMessageSchema.parse(offer)).toEqual(offer);
+    expect(ServerMessageSchema.parse({ ...offer, expiresAt: "2026-12-11T12:00:00.000Z" })).toEqual(
+      offer,
+    );
   });
 
   it("accepts chat deliveries", () => {

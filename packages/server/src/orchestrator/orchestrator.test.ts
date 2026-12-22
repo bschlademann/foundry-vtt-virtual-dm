@@ -216,6 +216,7 @@ describe("createOrchestrator", () => {
             skill: "itm",
             dc: 99,
             reason: "Brok einschüchtern",
+            rollMode: "advantage",
           },
         },
         {
@@ -240,12 +241,13 @@ describe("createOrchestrator", () => {
       skill: "itm",
       dc: 30,
       label: "Einschüchtern",
+      mode: "advantage",
     });
 
     orchestrator.handleCheckDecision("cli_1", {
       type: "checkDecision",
       requestId: offer?.type === "checkOffer" ? offer.requestId : "",
-      choice: "advantage",
+      choice: "roll",
     });
     await orchestrator.idle();
 
@@ -352,7 +354,7 @@ describe("createOrchestrator", () => {
     orchestrator.handleCheckDecision("cli_1", {
       type: "checkDecision",
       requestId: offer?.type === "checkOffer" ? offer.requestId : "",
-      choice: "normal",
+      choice: "roll",
     });
     await orchestrator.idle();
 
@@ -381,7 +383,7 @@ describe("createOrchestrator", () => {
     orchestrator.handleCheckDecision("cli_1", {
       type: "checkDecision",
       requestId: offer?.type === "checkOffer" ? offer.requestId : "",
-      choice: "normal",
+      choice: "roll",
     });
     await orchestrator.idle();
 
@@ -413,7 +415,7 @@ describe("createOrchestrator", () => {
     orchestrator.handleCheckDecision("cli_1", {
       type: "checkDecision",
       requestId: offer?.type === "checkOffer" ? offer.requestId : "",
-      choice: "normal",
+      choice: "roll",
     });
     await orchestrator.idle();
 
@@ -440,7 +442,7 @@ describe("createOrchestrator", () => {
     orchestrator.handleCheckDecision("cli_1", {
       type: "checkDecision",
       requestId: offer?.type === "checkOffer" ? offer.requestId : "",
-      choice: "normal",
+      choice: "roll",
     });
     await orchestrator.idle();
 
@@ -476,7 +478,7 @@ describe("createOrchestrator", () => {
     orchestrator.handleCheckDecision("cli_1", {
       type: "checkDecision",
       requestId: offer?.type === "checkOffer" ? offer.requestId : "",
-      choice: "normal",
+      choice: "roll",
     });
     await orchestrator.idle();
 

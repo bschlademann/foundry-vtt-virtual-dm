@@ -104,8 +104,6 @@ export interface OrchestratorOptions {
   saveHistory?(entries: unknown[]): Promise<unknown>;
   logger?: Logger;
   language?: string;
-  /** How long a player may take to choose a roll mode. */
-  checkOfferTtlMs?: number;
 }
 
 export interface Orchestrator {
@@ -146,8 +144,6 @@ interface PendingCheckOffer {
   check: AcceptedCheck;
   historyEntry: TurnHistoryEntry;
   sceneId: string;
-  expiresAt: Date;
-  timer: ReturnType<typeof setTimeout>;
 }
 
 /**
@@ -174,7 +170,6 @@ export function createOrchestrator(options: OrchestratorOptions): Orchestrator {
   const running = new Set<Promise<void>>();
   const busy = new Set<string>();
   const offers = new Map<string, PendingCheckOffer>();
-  const offerTtlMs = options.checkOfferTtlMs ?? 120_000;
 
   const notice = (text: string, clientId?: string): void => {
     if (clientId !== undefined) {
@@ -291,7 +286,6 @@ export function createOrchestrator(options: OrchestratorOptions): Orchestrator {
     if (offer === undefined) {
       return null;
     }
-    clearTimeout(offer.timer);
     offers.delete(requestId);
     return offer;
   };
@@ -622,23 +616,7 @@ export function createOrchestrator(options: OrchestratorOptions): Orchestrator {
     cancelOffers(clientId, "Das vorherige Check-Angebot wurde verworfen.");
 
     const requestId = `offer_${randomUUID()}`;
-    const expiresAt = new Date(Date.now() + offerTtlMs);
-    const timer = setTimeout(() => {
-      offers.delete(requestId);
-      notice("Das Check-Angebot ist abgelaufen.", clientId);
-      void appendLog({ type: "checkOfferExpired", clientId, requestId });
-    }, offerTtlMs);
-    timer.unref?.();
-
-    offers.set(requestId, {
-      requestId,
-      clientId,
-      check,
-      historyEntry,
-      sceneId,
-      expiresAt,
-      timer,
-    });
+    offers.set(requestId, { requestId, clientId, check, historyEntry, sceneId });
 
     const delivered = transport.sendTo(clientId, {
       type: "checkOffer",
@@ -649,7 +627,7 @@ export function createOrchestrator(options: OrchestratorOptions): Orchestrator {
       dc: check.dc,
       label: check.label,
       reason: check.reason,
-      expiresAt: expiresAt.toISOString(),
+      mode: check.mode,
     });
 
     if (!delivered) {
@@ -1194,11 +1172,6 @@ export function createOrchestrator(options: OrchestratorOptions): Orchestrator {
       logger.warn(`Ignoring check decision for ${message.requestId} from the wrong client`);
       return;
     }
-    if (offer.expiresAt.getTime() <= Date.now()) {
-      removeOffer(message.requestId);
-      notice("Das Check-Angebot ist abgelaufen.", clientId);
-      return;
-    }
     if (busy.has(clientId)) {
       notice("Der DM denkt noch über die letzte Aktion nach.", clientId);
       return;
@@ -1217,7 +1190,7 @@ export function createOrchestrator(options: OrchestratorOptions): Orchestrator {
       return;
     }
 
-    start(clientId, () => resolveOffer(clientId, offer, message.choice as RollMode));
+    start(clientId, () => resolveOffer(clientId, offer, offer.check.mode));
   };
 
   return {
