@@ -545,6 +545,11 @@ Persistenz ist ein begrenzter Ringpuffer, das Prompt-Fenster bleibt trotzdem kle
 (z. B. letzte 6 Turns pro Anfrage). Dadurch kann `@DM` nach Neustart auf jüngste
 öffentliche Aussagen Bezug nehmen, ohne den kompletten Chat mitzusenden.
 
+Zusätzlich wird die Historie in eine **wiki-ähnliche Wissensstruktur** überführt
+(Personen, Orte, Szenen, Quests/Fakten) mit gegenseitigen Verlinkungen. Für
+Fragen nach Vergangenem oder zu bekannten NPCs werden nur passende Wiki-Seiten
+und wenige relevante Turn-Ausschnitte geladen, nicht die komplette History.
+
 ### 6.1 Adressierung im Panel (`@`)
 
 Eine Panel-Zeile hat genau eine Absicht. Der führende `@`-Block entscheidet sie:
@@ -681,11 +686,18 @@ Server nutzt die Stufe für Machbarkeit/DC:
 - Keine Interaktions-Zählmechanik, kein DC-Stacking, kein Pflicht-Opposed-Roll.
 - Keine neuen Fakten/Schuldenrichtungen erfinden; Aussagen müssen zu Fakten,
   Wissen und Beziehung passen.
+- `influence` ist nur für soziale Einflussversuche (Überreden, Täuschen,
+  Einschüchtern, Auftreten, Tierführung). Körperliche Angriffe, Drohgebärden mit
+  unmittelbarer Gewalt oder offene Kampfhandlungen sind keine „Bitte“ und dürfen
+  nicht als höfliche Influence-Ablehnung formuliert werden; sie folgen dem
+  Gewalt-/Konfliktpfad (narrativ bzw. später Kampf/Check-Regeln).
 
 ### 6.4 Folge-Erzählung nach dem Wurf (M6)
 
 Der Wurf beendet den Turn nicht. Direkt nach der deterministischen Auswertung
-startet ein zweiter, engerer Modell-Call:
+startet ein zweiter, engerer Modell-Call. Der Server sendet dabei sofort den
+normalen Status „Der DM überlegt …“ (wie bei anderen Prompts), damit der
+Panel-Verlauf während der Folge-Erzählung nicht eingefroren wirkt:
 
 - Das Briefing enthält Szene, anwesende NPCs, den Setup-Turn sowie das **finale**
   Ergebnis (Label, Grund, SG, Modus, alle d20-Augen, Modifikator, Total,
@@ -722,6 +734,59 @@ entsteht.
 - Der Server prüft das nicht technisch und lehnt keinen Turn ab; die Regel steht
   im System-Prompt und wird über Mock-/Integrationstests abgesichert.
 
+### 6.6 NPC-Reaktionen bei Gefahr, Gewalt und öffentlichen Krisen (generisch)
+
+Diese Regeln gelten für alle Abenteuer (Engine/Prompt), nicht nur für ein
+bestimmtes Setting. Die konkrete soziale Wahrheit kommt aus den Abenteuerdaten
+(OGAS, Beziehungen, Stakes, Secrets, Szene).
+
+- **Alle anwesenden NPCs dürfen reagieren.** Es gibt keine feste Obergrenze wie
+  „nur 1–3 NPCs“. Bei einem öffentlichen Ereignis im selben Raum (z. B. Gewalt,
+  Drohung, lauter Streit, Unfall, enthüllte Spur) ist Passivität nur plausibel,
+  wenn sie bewusst zum NPC passt (Angst, Schock, Lähmung, Berechnung) und als
+  solche sichtbar wird.
+- **Reaktion ≠ nur Dialog.** Eine Reaktion kann gesprochene `dialogue` sein oder
+  nonverbal in der `narration` erscheinen (stellt sich schützend davor, erstarrt,
+  zieht jemanden weg, holt Hilfe, greift ein, flieht, beobachtet angespannt).
+  So können viele Personen berücksichtigt werden, ohne viele lange Monologe zu
+  erzwingen.
+- **Priorität für Reihenfolge/Detail, nicht als Limit:** direkt Betroffene/
+  Bedrohte zuerst, dann Schutz-/Autoritäts-/Bezugspersonen, dann übrige Zeugen.
+  Pro Reaktion kurz und konkret (1 Satz/Geste) statt weniger langer Reden.
+- **Keine unpassende Höflichkeit nach Gewalt.** Nach offensichtlicher Gewalt,
+  Drohung oder Erpressung reagieren NPCs nicht mit höflichem Smalltalk/normalem
+  Weiter, außer die Szene begründet das explizit (z. B. Dissoziation, erzwungene
+  Fassade) und spielt es sichtbar aus.
+- **Direkt angesprochen vs. öffentliches Ereignis:** Die Regel „nur adressierte
+  NPCs sprechen“ gilt für harmlose, klar adressierte Rede. Bei gefährlichen/
+  gewalttätigen/öffentlich eskalierenden Aktionen dürfen und sollen betroffene
+  Zeugen ebenfalls sprechen oder handeln.
+- **Beobachter ohne Direktinteraktion:** Ein öffentliches Ereignis kann sofort
+  Zustandsänderungen bei anwesenden NPCs auslösen (z. B. Affinität/Disposition
+  zum SC, Beziehung zu einem anderen NPC), wenn die Fiktion das trägt. Das Modell
+  darf solche Änderungen nur als kleine, begründete, aus der aktuellen Szene
+  ableitbare State-Änderungen vorschlagen; der Server validiert sie.
+- **Kampf vs. unerwartete Gewalt (D&D):** Diese Regeln regeln narrative/
+  soziale Glaubwürdigkeit, nicht die Kampfauflösung. Bei **unerwarteter Gewalt
+  außerhalb** eines etablierten Kampfes sind Schock, Schutz, Flucht, Eingreifen,
+  Deeskalation oder erstarrte Angst je nach NPC plausibel. In einem
+  **aktiven/etablierten Kampf** folgen Reaktionen der Kampfrolle, Taktik,
+  Erfahrung und aktuellen Bedrohung (kampferfahrene NPCs müssen nicht „schockiert“
+  spielen, sondern können kontrolliert handeln).
+- **Physische Angriffe sind kein Influence.** Körperliche Angriffe/Kampfaktionen
+  laufen über den Konflikt-/Kampf- bzw. Check-Pfad (später §16 Stufe 3/4), nicht
+  über `influence`. Witness-/Beobachter-State-Updates dürfen dabei nur soziale
+  Zustände, Beziehungen, Wissen oder PC-Journal betreffen – nie HP, Inventar,
+  Conditions oder andere Foundry-Dokumentwerte.
+- **NPC↔NPC-Beziehungen sind Teil des Kontexts.** Der Turn-Context muss nicht nur
+  NPC→PC-Beziehungen enthalten, sondern auch relevante NPC↔NPC-Beziehungen unter
+  anwesenden/bekannten NPCs, damit Schutz, Loyalität, Angst, Abhängigkeit oder
+  Rivalität nachvollziehbar gespielt werden können.
+- **Abenteuerdaten müssen das tragen.** Pro Abenteuer/NPC sind plausible
+  Beziehungen (Familie, Ehe, Schutz, Abhängigkeit, Rivalität usw.) und OGAS/
+  Stakes so zu authorn, dass Reaktionen nicht generisch wirken. Die Engine gibt
+  die Reaktionspflicht vor; die Figuren liefern die Richtung.
+
 ---
 
 ## 7. Foundry-Modul
@@ -737,6 +802,10 @@ entsteht.
     NPCs eine deterministische Palette; alle Farben sind auf dem festen dunklen
     Log-Hintergrund ausreichend kontrastreich. Gefärbt wird die Sprecherzeile,
     nicht der Fließtext.
+  - **Namens-Hover:** Jeder NPC-/Sprechername im Fenster (Sprecherlabel im Log,
+    Szenenkopf, bekannte Namen im Text) bekommt einen sichtbaren Hover-Effekt und
+    zeigt beim Hover schnell öffentliche Infos zur Person (Kurzprofil/Tooltip).
+    Klick auf einen Namen öffnet den zugehörigen Eintrag im NPC-Tab.
   - Check-Karte mit Normal/Vorteil/Nachteil/Abbrechen; der Verlauf zeigt das
     vollständige Wurfergebnis.
   - Eingabefeld mit `@`-Dropdown (NPCs + Spielleiter OOC), lokaler Prüfung und
@@ -763,10 +832,21 @@ entsteht.
   - Auto-Connect
   - Vorlesen (TTS), default aus
 - **TTS:**
-  - Browser-/Systemstimmen über die Web Speech API (`speechSynthesis`, bevorzugt
-    `de-DE`), kein Modell und kein externer Dienst.
-  - Liest Narration, NPC-Dialog und OOC-Antworten vor; ein Sprecher-Hash variiert
-    die Tonhöhe leicht. Fehlende Stimmen oder Browser-APIs brechen den Turn nicht.
+  - Primär: serverseitiges Piper (offline, lokal, Python-Worker) sendet
+    `ttsAudio`-WAVs; Fallback: Browser-/Systemstimmen über die Web Speech API
+    (`speechSynthesis`, bevorzugt `de-DE`). Kein externer Cloud-Dienst.
+  - Liest Narration, NPC-Dialog, OOC-Antworten und Check-Ergebniszeilen vor; ein
+    deterministischer Sprecher-Hash (aus dem Namen) variiert Tonhöhe/Sprechtempo
+    bzw. Stimmprofil, damit Figuren hörbar unterscheidbar sind – sowohl im Piper-
+    Pfad als auch im Web-Speech-Fallback. Fehlende Stimmen/Audio brechen den Turn
+    nicht.
+  - Lange Texte (Szeneneröffnung/Narration, Check-Ergebnisse, längere OOC-Antworten)
+    werden vor der Synthese in kleine sprechbare Chunks geteilt (Absatz-/Satz-/
+    Wortgrenzen, konservative Max-Länge), damit Piper/Browser sie zuverlässig
+    vorlesen. Bei zu großem Audio oder Synth-Fehler wird der Chunk verkleinert
+    und erneut versucht statt die ganze Zeile zu überspringen; die Reihenfolge
+    (Narration vor NPC-Dialog) bleibt erhalten. Der Web-Speech-Fallback chunked
+    ebenfalls statt hart zu kürzen.
 - **Transport:**
   - WebSocket-API (Electron/Chromium-Renderer)
   - Reconnect mit Backoff
@@ -858,6 +938,22 @@ Kontextbudget:
   (Ringpuffer), aber jeder LLM-Call bekommt nur das letzte Fenster. Niemals den
   kompletten Chat/JSONL als Kontext mitsenden.
 
+Kontext für glaubwürdige soziale/physische Reaktionen (generisch):
+
+- Der Turn-Context enthält nicht nur NPC→PC-Beziehungen, sondern auch relevante
+  **NPC↔NPC-Beziehungen** zwischen anwesenden/bekannten NPCs (Schutz, Familie,
+  Loyalität, Rivalität, Angst, Abhängigkeit). So kann das Modell Gruppenreaktionen
+  nachvollziehbar spielen.
+- Die Prompt-Regeln aus §6.6 gelten global: öffentliche Gefahr/Gewalt betrifft
+  alle Anwesenden; Reaktionen dürfen Dialog oder nonverbale Narration sein;
+  keine feste Personenobergrenze.
+- Für harmlose adressierte Rede bleiben Zielnamen bindend; für öffentlich
+  eskalierende Aktionen dürfen betroffene Zeugen reagieren, auch ohne direkte
+  Ansprache.
+- Das Modell darf kleine, begründete State-Änderungen für solche Beobachter-
+  Reaktionen vorschlagen (NPC→PC und, wo sinnvoll, validierte NPC↔NPC-Updates),
+  aber nur aus der aktuellen öffentlichen Szene und nur für bekannte IDs.
+
 ### 8.4 Sicherheit
 
 - Server bindet nur `127.0.0.1`.
@@ -877,6 +973,10 @@ campaigns/<slug>/
   actors/<id>.json
   scenes/<id>.json
   facts/<id>.json
+  profiles/<npcId>.json # öffentliches Spieler-Journal pro NPC
+  quests/<id>.json
+  wiki/<kind>/<id>.json # abgeleitete öffentliche Wissensseiten (Person/Ort/Szene/Quest)
+  player-notes.json     # private Spieler-Notizen (ownerId)
   log/YYYY-MM-DD.jsonl
 ```
 
@@ -887,6 +987,9 @@ campaigns/<slug>/
   NPC-Dialog, Outcome) in begrenzter Anzahl; beim Server-Start laden, damit OOC/
   Turns nach Neustart Kontext haben. Keine Secrets/Wissenszustände/Goals/Stakes/
   Roh-Prompts; Prompt erhält trotzdem nur die letzten 6–10 Turns.
+- `wiki/*` ist ein aus History/Journal/Abenteuerdaten abgeleiteter Index
+  (deterministisch regenerierbar), keine zweite Wahrheitsquelle. Seiten sind
+  gegenseitig verlinkt und tragen Quellen-/Turn-IDs für gezielten Kontextabruf.
 
 ---
 
@@ -1153,6 +1256,12 @@ Fast die gesamte vorhandene Check-Kette wird wiederverwendet:
 - Das Modell darf nur taktische Optionen vorschlagen, keine Ergebnisse. Die
   Prompt-Regel „Do not modify hit points, conditions..." ist entsprechend
   umzuformulieren (`packages/server/src/llm/prompt.ts`).
+- Physische Angriffe/Gewalt laufen über diesen Konflikt-/Angriffspfad, nicht
+  über `influence`. `influence` bleibt auf soziale Einflussversuche begrenzt.
+- Die generischen Reaktionsregeln aus §6.6 gelten auch im Kampf: alle anwesenden
+  NPCs dürfen reagieren; bei **aktivem/etabliertem Kampf** folgen Reaktionen der
+  Kampfrolle/Taktik, bei **unerwarteter Gewalt außerhalb** eines etablierten
+  Kampfes Schock-/Schutz-/Flucht-/Deeskalationsreaktionen.
 - Neue WS-Nachrichten `combatState`, `combatAction`, `combatDecision`,
   `combatEnd`; `PROTOCOL_VERSION` 6; Panel mit Initiativliste und Aktionsbuttons.
 - Erster Test: ein Waldräuber-Überfall in der neuen Szene – ein Gegner, drei
@@ -1273,12 +1382,28 @@ Protokoll-Bump 6.
   namen-aufgelöste Beziehungen erweitern, damit das Panel keine Secrets/IDs
   interpretieren muss.
 
+### Startbeziehungen aus dem Abenteuer
+
+- Offensichtlich bekannte Beziehungen, die das Modell nicht inferieren soll
+  (z. B. Verwandtschaft zum SC in der Schnellfall-Lodge: „Evelyn ist deine Oma“,
+  „Richard ist dein Onkel“), stehen **explizit im Abenteuer** als öffentliche
+  Startdaten.
+- Dafür bekommt das Abenteuerformat einen eigenen, public-only-Block/Eintrag
+  (z. B. `knownRelations` pro NPC oder ein globaler `relations`-Abschnitt mit
+  `fromNpcId`/`toNpcId`/`to: pc`/`label`/`public: true`). Diese Daten sind
+  Ausgangswissen des Spielers, keine DM-Secrets.
+- Beim Laden/Seed werden diese Startbeziehungen als normale öffentliche
+  Journal-Relationen in die Profile übernommen (idempotent, dedupliziert). Sie
+  erscheinen sofort im NPC-Tab, auch bevor der erste Turn sie erwähnt.
+- Geheime Beziehungen bleiben weiterhin nur in DM-`Npc.relationships`/Secrets und
+  werden nie automatisch veröffentlicht.
+
 ### Server-Regeln
 
 - Nur Relationen übernehmen, deren Quelle im Kontext vorhanden ist, deren Ziel
-  eine echte Adventure-NPC-ID ist und deren `label` im öffentlichen
-  Narrations-/Dialogtext vorkommt (gleiche Public-Only-Validierung wie beim
-  Journal).
+  eine echte Adventure-NPC-ID oder der aktive PC ist und deren `label` entweder
+  aus dem Abenteuer-Seed stammt oder im öffentlichen Narrations-/Dialogtext
+  vorkommt (gleiche Public-Only-Validierung wie beim Journal).
 - Bei akzeptierter Relation Quell-Profil sicherstellen; fehlt das Ziel-Profil,
   als **Stub** anlegen (`npcId` gesetzt, kein `firstSeen`/`lastSeen`, keine
   erfundenen Felder). Stub erscheint im Tab als „nur erwähnt / noch nicht
@@ -1291,13 +1416,39 @@ Protokoll-Bump 6.
 ### UI
 
 - NPC-Detail zeigt „Beziehungen (bekannt)“ mit Einträgen wie
-  `Richard Schnellfall: misstraut ihm`.
+  `Richard Schnellfall: misstraut ihm` bzw. `Evelyn Schnellfall: deine Oma`.
 - Stub-Einträge sind sichtbar, aber klar als noch nicht getroffen markiert.
 - Zusätzlich **eigene Notizen** pro NPC: Textfeld im NPC-Detail („Meine Notizen“),
   lokal/serverseitig gespeichert, nur für den Spieler/Panel (kein Prompt-Input,
   kein Einfluss auf DM-Entscheidungen). Notizen bleiben beim Reload erhalten.
+- **Editierbare Felder:** „Beziehungen (bekannt)“, „Was ich weiß“, „Quests“ und
+  „Notizen“ sind im NPC-Tab direkt bearbeitbar (hinzufügen/ändern/entfernen,
+  mit explizitem Speichern). So kann der Spieler sein gelerntes Wissen pflegen.
 - Optional kleines Add-on: öffentlicher Beruf/kurze öffentliche Beschreibung im
   Detail, damit Einleitungsinfos nicht nur im Chat stehen.
+
+### Bearbeitung und DM-Nutzung
+
+- **Notizen** bleiben privat pro Spieler (`ownerId`) und werden nie Teil von
+  `NpcProfile`, Weltzustand oder gemeinsamen Prompts.
+- **Beziehungen/Wissen/Quests** sind vom Spieler gepflegtes Journal-Wissen.
+  Änderungen werden als normalisierte Einträge mit Provenienz gespeichert
+  (`source: player|adventure|system|dm`, Zeitstempel), damit Herkunft sichtbar
+  bleibt und serverseitige Ableitungen nicht still überschrieben werden.
+- Spieler-Edits sind untrusted Text: Längenlimits, ID-Validierung, keine HTML-
+  Ausführung, kein Direktzugriff auf Foundry-Dokumente. Sie dürfen keine
+  DM-Secrets erzeugen oder bestehende DM-only-Daten freischalten.
+- Konfliktregel: öffentliche Adventure-/System-Fakten bleiben referenzierbar;
+  Spieler können eigene Beobachtungen ergänzen/korrigieren, aber nicht die
+  versteckten Welt-Fakten (`Fact.secret`, NPC-Secrets, Beat-Gates) umgehen.
+- **DM/OOC-Antworten zu NPCs** dürfen das vom Spieler erlernte öffentliche
+  Journal dieses Spielers nutzen (inkl. eigener Notizen nur für diesen Spieler),
+  plus relevante History-/Wiki-Ausschnitte. Der DM darf daraus antworten, was
+  der SC wissen könnte, ohne neue Geheimnisse zu erfinden oder private Notizen
+  anderer Spieler zu lesen.
+- Für NPC-Fragen lädt der Kontext nur den betroffenen NPC (Profil/Wiki-Seite,
+  Relationen, Wissen, Quests, letzte Begegnungen) und gezielte History-Treffer;
+  nicht die komplette Historie.
 
 ### Eigene Notizen (Design)
 
