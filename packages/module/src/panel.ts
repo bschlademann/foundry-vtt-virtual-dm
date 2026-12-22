@@ -266,9 +266,15 @@ export class VirtualDmPanel extends foundry.applications.api.ApplicationV2 {
       });
     });
 
-    root.querySelectorAll<HTMLButtonElement>("[data-vdm-npc]").forEach((button) => {
-      button.addEventListener("click", () => {
-        this.#selectedNpcId = button.dataset.vdmNpc ?? null;
+    root.querySelectorAll<HTMLElement>("[data-vdm-npc], [data-vdm-npc-name]").forEach((element) => {
+      element.addEventListener("click", () => {
+        const npcId =
+          element.dataset.vdmNpc ??
+          this.#view.knownNpcs.find((candidate) => candidate.name === element.dataset.vdmNpcName)?.id ??
+          null;
+        if (npcId === null) return;
+        this.#selectedNpcId = npcId;
+        this.#tab = "npcs";
         if (this.rendered) {
           void this.render();
         }
@@ -540,6 +546,45 @@ export class VirtualDmPanel extends foundry.applications.api.ApplicationV2 {
     return color;
   }
 
+  /** Wrap known NPC names inside narration text with hover/click affordances. */
+  #linkKnownNames(text: string): string {
+    const names = this.#view.knownNpcs
+      .map((npc) => ({ id: npc.id, name: npc.name }))
+      .filter((entry) => entry.name.length > 1)
+      .sort((a, b) => b.name.length - a.name.length);
+    if (names.length === 0) return escapeHtml(text);
+
+    const pattern = new RegExp(
+      names.map((entry) => entry.name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("|"),
+      "g",
+    );
+    let result = "";
+    let last = 0;
+    for (const match of text.matchAll(pattern)) {
+      const index = match.index ?? 0;
+      result += escapeHtml(text.slice(last, index));
+      const matched = match[0];
+      const entry = names.find((candidate) => candidate.name === matched);
+      result += entry ? this.#nameSpan(matched, entry.id) : escapeHtml(matched);
+      last = index + matched.length;
+    }
+    return result + escapeHtml(text.slice(last));
+  }
+
+  /** Name with a hover tooltip and a click-through to the NPC tab. */
+  #nameSpan(name: string, npcId?: string): string {
+    const info = this.#npcInfo(name);
+    const id = npcId ?? this.#view.knownNpcs.find((candidate) => candidate.name === name)?.id;
+    const attrs = [
+      "class=\"vdm-name-hover\"",
+      id ? `data-vdm-npc="${escapeHtml(id)}"` : "",
+      info ? `title="${escapeHtml(info)}"` : "",
+    ]
+      .filter(Boolean)
+      .join(" ");
+    return `<span ${attrs}>${escapeHtml(name)}</span>`;
+  }
+
   #npcInfo(speaker: string): string | null {
     const npc = this.#view.knownNpcs.find((candidate) => candidate.name === speaker);
     if (!npc) return null;
@@ -672,14 +717,12 @@ export class VirtualDmPanel extends foundry.applications.api.ApplicationV2 {
               const prefix = speaker === undefined ? "" : `[${speaker}] `;
               const body =
                 speaker !== undefined && text.startsWith(prefix) ? text.slice(prefix.length) : text;
-              const info = speaker ? this.#npcInfo(speaker) : null;
-              const titleAttr = info ? ` title="${escapeHtml(info)}"` : "";
               const label =
                 speaker === undefined || color === null
                   ? ""
-                  : `<span class="vdm-speaker" style="color:${color}"${titleAttr}>[${escapeHtml(speaker)}]</span> `;
+                  : `<span class="vdm-speaker vdm-name-hover" style="color:${color}" data-vdm-npc-name="${escapeHtml(speaker)}">[${escapeHtml(speaker)}]</span> `;
               const style = color === null ? "" : ` style="border-left-color:${color}"`;
-              return `<li${style}><time>${time}</time>${label}<span class="vdm-log-text"${speaker && !label ? titleAttr : ""}>${escapeHtml(body)}</span></li>`;
+              return `<li${style}><time>${time}</time>${label}<span class="vdm-log-text">${this.#linkKnownNames(body)}</span></li>`;
             })
             .join("")
         : `<li class="vdm-empty">Noch keine Ereignisse.</li>`;
@@ -698,7 +741,9 @@ export class VirtualDmPanel extends foundry.applications.api.ApplicationV2 {
             .join("")
         : `<option value="">Kein Charakter gefunden</option>`;
 
-    const sceneNpcNames = sceneNpcs.map((npc) => escapeHtml(npc.name)).join(" · ");
+    const sceneNpcNames = sceneNpcs
+      .map((npc) => this.#nameSpan(npc.name, npc.id))
+      .join(" · ");
     const sceneLabel =
       sceneTitle === null
         ? `<span class="vdm-scene-title vdm-scene-title--empty">Keine Szene geladen</span>`

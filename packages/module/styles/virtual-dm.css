@@ -107,14 +107,21 @@
   font-weight: 600;
 }
 
-.virtual-dm .vdm-log .vdm-speaker[title] {
+.virtual-dm .vdm-name-hover[title] {
   cursor: help;
   text-decoration: underline dotted rgba(255,255,255,0.35);
   text-underline-offset: 2px;
 }
 
-.virtual-dm .vdm-log .vdm-speaker[title]:hover {
+.virtual-dm .vdm-name-hover[title]:hover {
   text-decoration-color: currentColor;
+  background: rgba(255, 255, 255, 0.12);
+  border-radius: 3px;
+}
+
+.virtual-dm .vdm-scene-npcs .vdm-name-hover,
+.virtual-dm .vdm-log-text .vdm-name-hover {
+  cursor: pointer;
 }
 
 .virtual-dm .vdm-log time {
