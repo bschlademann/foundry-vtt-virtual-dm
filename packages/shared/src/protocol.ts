@@ -345,7 +345,7 @@ export const ChatDeliverySchema = z.object({
 /** Chat lines the module should post to Foundry chat (and show in the panel). */
 export const PostChatMessageSchema = z.object({
   type: z.literal("postChat"),
-  messages: z.array(ChatDeliverySchema).min(1).max(10),
+  messages: z.array(ChatDeliverySchema).min(1).max(40),
 });
 
 /** Panel-only system line (connection events, import confirmations, errors). */

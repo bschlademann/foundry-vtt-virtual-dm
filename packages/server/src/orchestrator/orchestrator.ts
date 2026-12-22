@@ -791,12 +791,8 @@ export function createOrchestrator(options: OrchestratorOptions): Orchestrator {
       logger.warn(warning);
     }
     if (accepted.influence !== null && accepted.influence.feasibility !== "hesitant") {
-      notice(
-        accepted.influence.feasibility === "willing"
-          ? `${accepted.influence.npc.name} hilft ohne Check.`
-          : `${accepted.influence.npc.name} lehnt die Bitte ohne Check ab.`,
-        clientId,
-      );
+      const verb = accepted.influence.feasibility === "willing" ? "geht darauf ein" : "weist das zurück";
+      notice(`${accepted.influence.npc.name} ${verb} (ohne Check).`, clientId);
     }
     const publicText = [accepted.narration, ...accepted.dialogue.map((line) => line.text)].join(" ");
     // Only facts that are already public or were actually narrated in this turn
@@ -974,7 +970,8 @@ export function createOrchestrator(options: OrchestratorOptions): Orchestrator {
       scene,
       npcs,
       pc: pc?.sheet ?? null,
-      history,
+      history: history.slice(-HISTORY_WINDOW),
+      fullHistory: history,
       question,
       profiles: journalProfiles,
       quests: journalQuests,
@@ -1024,6 +1021,8 @@ export function createOrchestrator(options: OrchestratorOptions): Orchestrator {
     offer: PendingCheckOffer,
     outcome: RollOutcome,
   ): Promise<void> => {
+    notice("Der DM überlegt …", clientId);
+
     const current = state;
     const pc = options.getPc();
     if (current.status !== "ready" || pc === null) {

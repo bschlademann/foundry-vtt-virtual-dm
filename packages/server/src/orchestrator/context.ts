@@ -85,6 +85,8 @@ export interface OocBriefing {
   /** Public NPC journal; never DM-only state. */
   profiles?: NpcProfile[];
   quests?: Quest[];
+  /** Full persisted public history; only relevant snippets are selected. */
+  fullHistory?: TurnHistoryEntry[];
 }
 
 /** The rolled check the second pass has to narrate. */
@@ -176,7 +178,7 @@ export function buildTurnBriefing(briefing: TurnBriefing): string {
   }
   const gated = new Set(briefing.gatedFactIds ?? []);
   for (const npc of npcs) {
-    lines.push(...describeNpc(npc, pc.name, pcId, facts, gated));
+    lines.push(...describeNpc(npc, pc.name, pcId, facts, gated, npcs));
   }
   lines.push("");
 
@@ -204,10 +206,12 @@ export function buildTurnBriefing(briefing: TurnBriefing): string {
     lines.push("Exact words:");
     lines.push(speech.text);
     lines.push("");
-    lines.push("Only the addressed NPCs may speak in dialogue.");
+    lines.push("For harmless addressed speech, only the addressed NPCs may speak in dialogue. If the speech is a threat/violent escalation, other present NPCs may react briefly.");
   } else {
     lines.push("# Player action");
     lines.push(action ?? "");
+    lines.push("");
+    lines.push("If this action is violent, threatening, or publicly escalates the scene, all present NPCs may react plausibly (dialogue or nonverbal in narration). No fixed NPC limit; keep reactions short and in-character.");
   }
 
   return lines.join("\n").trim();
@@ -250,7 +254,7 @@ export function buildAftermathBriefing(briefing: AftermathBriefing): string {
   }
   const gated = new Set(briefing.gatedFactIds ?? []);
   for (const npc of npcs) {
-    lines.push(...describeNpc(npc, pc.name, pcId, facts, gated));
+    lines.push(...describeNpc(npc, pc.name, pcId, facts, gated, npcs));
   }
   lines.push("");
 
@@ -284,7 +288,7 @@ export function buildAftermathBriefing(briefing: AftermathBriefing): string {
     "Narrate the immediate consequence of this exact result, starting from the moment of the roll.",
   );
   lines.push("Do not restate the setup and do not propose or roll another check.");
-  lines.push("Only the present NPCs may speak in dialogue.");
+  lines.push("Present NPCs may speak/react; keep reactions short and in-character. No fixed NPC limit.");
 
   return lines.join("\n").trim();
 }
@@ -348,9 +352,10 @@ export function buildOocBriefing(briefing: OocBriefing): string {
     lines.push("");
   }
 
-  if (history.length > 0) {
-    lines.push("# Recent public turns");
-    appendHistory(lines, history);
+  const relevant = selectRelevantHistory(question, briefing.fullHistory ?? history);
+  if (relevant.length > 0) {
+    lines.push("# Relevant public history snippets");
+    appendHistory(lines, relevant);
     lines.push("");
   }
 
@@ -490,12 +495,54 @@ function appendHistory(lines: string[], history: TurnHistoryEntry[]): void {
   });
 }
 
+/**
+ * Wiki-like retrieval for OOC questions: score public history entries by shared
+ * content words and keep only the best few. Older public events stay reachable
+ * without sending the whole persisted history into the prompt.
+ */
+export function selectRelevantHistory(
+  question: string,
+  history: readonly TurnHistoryEntry[],
+  limit = 4,
+): TurnHistoryEntry[] {
+  const wanted = new Set(
+    question
+      .toLowerCase()
+      .split(/[^\p{L}\p{N}]+/u)
+      .filter((token) => token.length >= 4),
+  );
+  if (wanted.size === 0) return history.slice(-limit);
+
+  const scored = history.map((entry, index) => {
+    const text = [
+      entry.action,
+      entry.narration,
+      entry.outcome ?? "",
+      ...entry.dialogue.map((line) => `${line.name} ${line.text}`),
+    ]
+      .join(" ")
+      .toLowerCase();
+    const tokens = new Set(text.split(/[^\p{L}\p{N}]+/u).filter((token) => token.length >= 4));
+    const score = [...wanted].filter((token) => tokens.has(token)).length;
+    return { entry, index, score };
+  });
+
+  const best = scored
+    .filter((item) => item.score > 0)
+    .sort((a, b) => b.score - a.score || a.index - b.index)
+    .slice(0, limit)
+    .map((item) => item.entry);
+  if (best.length > 0) return best.sort((a, b) => history.indexOf(a) - history.indexOf(b));
+  return history.slice(-limit);
+}
+
 function describeNpc(
   npc: Npc,
   pcName: string,
   pcId: string,
   facts: Fact[],
   gatedFactIds: ReadonlySet<string> = new Set<string>(),
+  presentNpcs: readonly Npc[] = [],
 ): string[] {
   const lines: string[] = [`## ${npc.name} (id: ${npc.id})`];
   lines.push(`Occupation: ${npc.ogas.occupation || "(unspecified)"}`);
@@ -516,6 +563,23 @@ function describeNpc(
     );
     if (edge.notes.length > 0) {
       lines.push(`Relationship notes: ${edge.notes}`);
+    }
+  }
+
+  const presentById = new Map(presentNpcs.map((candidate) => [candidate.id, candidate]));
+  const npcRelations = npc.relationships.filter(
+    (relationship) => relationship.toId !== pcId && presentById.has(relationship.toId),
+  );
+  if (npcRelations.length > 0) {
+    lines.push("Relations to other present NPCs:");
+    for (const relation of npcRelations) {
+      const target = presentById.get(relation.toId);
+      const targetName = target?.name ?? relation.toId;
+      const label = relation.label.length > 0 ? ` — ${relation.label}` : "";
+      const notes = relation.notes.length > 0 ? ` (${relation.notes})` : "";
+      lines.push(
+        `- to ${targetName} (${relation.toId}): ${relation.disposition}; affinity ${signed(relation.affinity)} (${relation.kind})${label}${notes}`,
+      );
     }
   }
 

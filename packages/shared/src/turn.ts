@@ -149,7 +149,7 @@ export type TurnScene = z.infer<typeof TurnSceneSchema>;
 
 export const TurnSchema = z.object({
   narration: z.string().min(1).max(4000),
-  dialogue: z.array(TurnDialogueSchema).max(10).default([]),
+  dialogue: z.array(TurnDialogueSchema).max(30).default([]),
   // Models like to emit `null` for "no check", so accept it as "absent".
   check: TurnCheckSchema.nullish(),
   /** Proposed social-influence classification; the server recomputes it. */
@@ -169,7 +169,7 @@ export type Turn = z.infer<typeof TurnSchema>;
  */
 export const TurnAftermathSchema = z.object({
   narration: z.string().min(1).max(4000),
-  dialogue: z.array(TurnDialogueSchema).max(10).default([]),
+  dialogue: z.array(TurnDialogueSchema).max(30).default([]),
 });
 
 export type TurnAftermath = z.infer<typeof TurnAftermathSchema>;

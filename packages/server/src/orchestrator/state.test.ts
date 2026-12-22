@@ -145,4 +145,56 @@ describe("applyTurnState", () => {
     expect(npc.relationships[0]!.affinity).toBe(1); // -2 + 3
     expect(result.warnings.some((w) => w.includes("Clamped"))).toBe(true);
   });
+
+  it("updates existing relations between present NPCs without inventing new ones", () => {
+    const brok = makeNpc({
+      relationships: [
+        { fromId: "brok", toId: "mara", disposition: "indifferent", affinity: 1, kind: "other", label: "kennt Mara", notes: "", history: [] },
+      ],
+    });
+    const mara = makeNpc({
+      id: "mara",
+      name: "Mara",
+      relationships: [],
+    });
+    const bothPresent = { ...scene, presentNpcIds: ["brok", "mara"] };
+    const result = applyTurnState(
+      {
+        affinity: [{ fromId: "brok", toId: "mara", delta: -2, reason: "Mara hat eingegriffen" }],
+        knowledge: [],
+        relationships: [
+          { fromId: "brok", toId: "mara", disposition: "hostile", reason: "Mara hat ihn bloßgestellt" },
+        ],
+      },
+      { npcs: [brok, mara], facts, pcId: "pc-aelin", scene: bothPresent },
+    );
+    const edge = brok.relationships.find((rel) => rel.toId === "mara");
+    expect(edge?.affinity).toBe(-1);
+    expect(edge?.disposition).toBe("hostile");
+    expect(edge?.history.length).toBe(2);
+    expect(result.applied.affinity).toHaveLength(1);
+    expect(result.applied.relationships).toHaveLength(1);
+    expect(result.changedNpcIds).toEqual(["brok"]);
+    expect(mara.relationships).toHaveLength(0);
+  });
+
+  it("rejects NPC-NPC updates for absent NPCs or unestablished relations", () => {
+    const brok = makeNpc();
+    const mara = makeNpc({ id: "mara", name: "Mara", relationships: [] });
+    const bothPresent = { ...scene, presentNpcIds: ["brok", "mara"] };
+    const result = applyTurnState(
+      {
+        affinity: [
+          { fromId: "brok", toId: "mara", delta: -1 },
+          { fromId: "brok", toId: "vael", delta: -1 },
+        ],
+        knowledge: [],
+        relationships: [],
+      },
+      { npcs: [brok, mara], facts, pcId: "pc-aelin", scene: bothPresent },
+    );
+    expect(result.applied.affinity).toHaveLength(0);
+    expect(result.warnings.some((warning) => warning.includes("no established relation"))).toBe(true);
+    expect(result.warnings.some((warning) => warning.includes("unknown target"))).toBe(true);
+  });
 });

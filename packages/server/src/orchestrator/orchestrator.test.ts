@@ -561,7 +561,7 @@ describe("createOrchestrator", () => {
 
     expect(rolls).toEqual([]);
     expect(recorded.some((entry) => entry.message.type === "checkOffer")).toBe(false);
-    expect(notices(recorded).join(" ")).toContain("Brok lehnt die Bitte ohne Check ab.");
+    expect(notices(recorded).join(" ")).toContain("Brok weist das zurück (ohne Check).");
   });
 
   it("refuses a second turn while the first is still running", async () => {
@@ -721,7 +721,7 @@ describe("createOrchestrator", () => {
 
     expect(adapter.calls).toHaveLength(2);
     const oocPrompt = adapter.calls[1]?.messages[0]?.content ?? "";
-    expect(oocPrompt).toContain("# Recent public turns");
+    expect(oocPrompt).toContain("# Relevant public history snippets");
     expect(oocPrompt).toContain("Drei Goldstücke. Bei Mara.");
     expect(oocPrompt).toContain("Wieviel schuldet Brok Mara?");
     expect(oocPrompt).not.toContain("Hat die Karawane verraten.");

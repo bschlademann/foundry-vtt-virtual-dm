@@ -9,6 +9,7 @@ import {
   buildOocBriefing,
   buildTurnBriefing,
   collectSceneFacts,
+  selectRelevantHistory,
 } from "./context";
 
 const FIXTURE = new URL("../adventure/fixtures/taverne.md", import.meta.url);
@@ -245,6 +246,19 @@ describe("buildAftermathBriefing", () => {
     expect(briefing).toContain("Verdict: SUCCESS");
     expect(briefing).toContain("do not propose or roll another check");
     expect(briefing).not.toContain("# Player action");
+  });
+});
+
+describe("selectRelevantHistory", () => {
+  it("returns matching public turns instead of the full history window only", () => {
+    const selected = selectRelevantHistory("Was hat Evelyn über den Safe gesagt?", [
+      { kind: "action", action: "Ich trinke Tee.", narration: "Ruhiger Abend.", dialogue: [], outcome: null },
+      { kind: "action", action: "Ich frage nach dem Safe.", narration: "Evelyn wird blass.", dialogue: [{ name: "Evelyn", text: "Der Safe ist offen." }], outcome: null },
+      { kind: "action", action: "Ich schaue in den Garten.", narration: "Schnee fällt.", dialogue: [], outcome: null },
+    ]);
+
+    expect(selected).toHaveLength(1);
+    expect(selected[0]?.narration).toContain("Evelyn wird blass");
   });
 });
 
