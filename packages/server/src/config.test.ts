@@ -21,7 +21,7 @@ describe("loadConfig", () => {
     expect(config.ttsTimeoutMs).toBe(30_000);
     expect(config.ttsSentenceSilence).toBe(0.25);
     expect(config.ttsLengthScale).toBe(1);
-    expect(config.ttsMaxChars).toBe(1_500);
+    expect(config.ttsMaxChars).toBe(500);
   });
 
   it("reads explicit values", () => {

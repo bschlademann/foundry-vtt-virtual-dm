@@ -44,9 +44,24 @@ describe("splitTtsText", () => {
     expect(splitTtsText("Kurzer Satz.", 700)).toEqual(["Kurzer Satz."]);
   });
 
-  it("keeps typical narration in one chunk by default", () => {
-    const text = "Satz. ".repeat(200).trim();
+  it("keeps short narration in one chunk by default", () => {
+    const text = "Satz. ".repeat(3).trim();
     expect(splitTtsText(text)).toEqual([text]);
+  });
+
+  it("splits long narration at sentence boundaries by default", () => {
+    const text = "Satz. ".repeat(200).trim();
+    const chunks = splitTtsText(text);
+    expect(chunks.length).toBeGreaterThan(1);
+    expect(chunks.join(" ")).toBe(text.replace(/\s+/g, " "));
+    for (const chunk of chunks) {
+      expect(chunk.length).toBeLessThanOrEqual(500);
+    }
+  });
+
+  it("preserves paragraph breaks", () => {
+    const text = "Erster Absatz.\n\nZweiter Absatz.";
+    expect(splitTtsText(text, 30)).toEqual(["Erster Absatz.", "Zweiter Absatz."]);
   });
 
   it("splits at sentence boundaries", () => {

@@ -8,37 +8,102 @@ import type { TtsAudioMessage } from "@virtual-dm/shared";
  * systems without the server-side Piper setup.
  */
 
+const WEB_SPEECH_MAX_CHARS = 500;
+const NARRATOR_ALIASES = new Set(["spielleiter", "erzähler", "erzaehler", "erzählung"]);
+
 let playbackQueue: Promise<void> = Promise.resolve();
 let playbackGeneration = 0;
 let currentAudio: HTMLAudioElement | null = null;
 
-/** Web Speech fallback; no model, no server. */
+/** Web Speech fallback; no model, no server. Long text is chunked, not truncated. */
 export function speakText(text: string, speaker: string): void {
   const synthesis = speechSynthesis;
   if (typeof synthesis === "undefined" || typeof SpeechSynthesisUtterance === "undefined") {
     return;
   }
 
-  const clean = text.trim();
-  if (clean.length === 0) {
+  const chunks = splitSpeechText(text, WEB_SPEECH_MAX_CHARS);
+  if (chunks.length === 0) {
     return;
   }
 
-  const utterance = new SpeechSynthesisUtterance(clean.slice(0, 1500));
-  utterance.lang = "de-DE";
-  utterance.rate = 0.98;
-
-  // A stable, small pitch offset makes narrator, NPCs and the player audibly
-  // distinct without needing per-character voice settings.
-  const seed = hash(speaker);
-  utterance.pitch = 0.88 + (seed % 7) * 0.04;
-
   const voice = germanVoice(synthesis);
-  if (voice !== null) {
-    utterance.voice = voice;
-  }
+  const stableVoice = speakerVoice(speaker, synthesis.getVoices());
+  const basePitch = speakerPitch(speaker);
 
-  synthesis.speak(utterance);
+  for (const chunk of chunks) {
+    const utterance = new SpeechSynthesisUtterance(chunk);
+    utterance.lang = "de-DE";
+    utterance.rate = 0.98;
+    // A stable, name-derived pitch/voice makes narrator and NPCs audibly
+    // distinct without requiring per-character configuration.
+    utterance.pitch = basePitch;
+    utterance.voice = stableVoice ?? voice;
+    synthesis.speak(utterance);
+  }
+}
+
+function speakerPitch(speaker: string): number {
+  const name = speaker.trim().toLowerCase();
+  if (NARRATOR_ALIASES.has(name)) return 1;
+  const seed = hash(name);
+  return 0.88 + (seed % 7) * 0.04;
+}
+
+function speakerVoice(speaker: string, voices: SpeechSynthesisVoice[]): SpeechSynthesisVoice | null {
+  if (NARRATOR_ALIASES.has(speaker.trim().toLowerCase())) return null;
+  const german = voices.filter((voice) => voice.lang.toLowerCase().startsWith("de"));
+  if (german.length === 0) return null;
+  const seed = hash(speaker.trim().toLowerCase());
+  return german[seed % german.length] ?? null;
+}
+
+/** Split at sentence/word boundaries; the Web Speech API has no length cap. */
+function splitSpeechText(text: string, maxChars: number): string[] {
+  const clean = text.replace(/\s+/g, " ").trim();
+  if (clean.length === 0) return [];
+  if (clean.length <= maxChars) return [clean];
+
+  const sentences =
+    clean
+      .match(/[^.!?]+[.!?]+(?:["'»)\]]+)?\s*|[^.!?]+$/g)
+      ?.map((s) => s.trim())
+      .filter(Boolean) ?? [clean];
+  const chunks: string[] = [];
+  let current = "";
+
+  const pushCurrent = (): void => {
+    if (current.length > 0) {
+      chunks.push(current);
+      current = "";
+    }
+  };
+
+  for (const sentence of sentences) {
+    let rest = sentence;
+    while (rest.length > maxChars) {
+      pushCurrent();
+      const window = rest.slice(0, maxChars);
+      const sentenceEnd = Math.max(
+        window.lastIndexOf(". "),
+        window.lastIndexOf("! "),
+        window.lastIndexOf("? "),
+      );
+      const wordEnd = window.lastIndexOf(" ");
+      const cut = sentenceEnd > maxChars * 0.35 ? sentenceEnd + 1 : wordEnd > maxChars * 0.35 ? wordEnd : maxChars;
+      chunks.push(rest.slice(0, cut).trim());
+      rest = rest.slice(cut).trim();
+    }
+    const candidate = current.length === 0 ? rest : `${current} ${rest}`.trim();
+    if (candidate.length <= maxChars) {
+      current = candidate;
+    } else {
+      pushCurrent();
+      current = rest;
+    }
+  }
+  pushCurrent();
+  return chunks;
 }
 
 /** Queue server-generated audio so several speakers play in chat order. */

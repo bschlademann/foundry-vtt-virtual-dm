@@ -53,7 +53,7 @@ const DEFAULT_CAMPAIGN_DIR = "./campaigns/fluesterwald";
 const DEFAULT_TTS_TIMEOUT_MS = 30_000;
 const DEFAULT_TTS_SENTENCE_SILENCE = 0.25;
 const DEFAULT_TTS_LENGTH_SCALE = 1.0;
-const DEFAULT_TTS_MAX_CHARS = 1_500;
+const DEFAULT_TTS_MAX_CHARS = 500;
 const DEFAULT_TTS_MODEL = resolve(
   homedir(),
   ".cache",

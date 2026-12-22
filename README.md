@@ -74,7 +74,7 @@ Invoke-WebRequest "$base/de_DE-kerstin-medium.onnx.json" `
 In `.env` sind `TTS_ENGINE=piper` (Default), `TTS_MODEL` (Default: obiger Pfad),
 `PIPER_PYTHON` (Default: `python`), `TTS_TIMEOUT_MS` (Default: `30000`),
 `TTS_SENTENCE_SILENCE` (Default: `0.25` Sekunden), `TTS_LENGTH_SCALE` (Default:
-`1.0`) und `TTS_MAX_CHARS` (Default: `1500`) optional. Für ein anderes Python
+`1.0`) und `TTS_MAX_CHARS` (Default: `500`) optional. Für ein anderes Python
 kann `PIPER_PYTHON` ein absoluter Pfad sein. `TTS_ENGINE=off` schaltet die
 Audio-Erzeugung auf dem Server komplett ab.
 
@@ -82,8 +82,12 @@ Audio-Erzeugung auf dem Server komplett ab.
 Werte wirken ruhiger, `0` nimmt die Pause wieder heraus. Die Pause steht auch am
 Ende einer Chat-Zeile, damit der Übergang zum nächsten Sprecher nicht ohne
 Zäsur passiert. `TTS_LENGTH_SCALE` über `1` verlangsamt die Stimme leicht.
-`TTS_MAX_CHARS` verhindert, dass eine Erzählung mitten im Satz in mehrere WAVs
-zerfällt.
+`TTS_MAX_CHARS` begrenzt einen Synthese-Chunk konservativ, damit lange
+Erzählungen und Check-Ergebnisse nicht zu große WAVs erzeugen, die über den
+WebSocket verworfen würden. Der Server teilt Texte an Absatz-/Satz-/Wortgrenzen
+und versucht bei zu großem oder fehlgeschlagenem Audio, den Chunk zu verkleinern
+und erneut zu erzeugen. Sprecher behalten dabei einen stabilen, aus dem Namen
+abgeleiteten Stimm-Charakter.
 
 Danach in Foundry unter _Einstellungen → Moduleinstellungen → Virtual DM_
 **Virtual DM: Vorlesen (TTS)** aktivieren und als **TTS-Quelle** _Piper (offline,

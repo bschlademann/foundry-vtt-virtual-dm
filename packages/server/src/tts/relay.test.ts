@@ -148,4 +148,46 @@ describe("createTtsRelay", () => {
     expect(synthesizer.synthesize).not.toHaveBeenCalled();
     expect(transport.sent).toHaveLength(0);
   });
+
+  it("splits and retries an oversized synthesized chunk", async () => {
+    const transport = fakeTransport();
+    const synthesizer = fakeSynthesizer();
+    // Simulate Piper producing an oversized WAV for a long chunk only.
+    vi.mocked(synthesizer.synthesize).mockImplementation(async (text: string) => {
+      const audio = `WAV:${text}`.repeat(4000);
+      return Buffer.from(audio, "utf8");
+    });
+    const relay = createTtsRelay({ transport, synthesizer, maxChars: 60 });
+    const text = "Erster Satz mit vielen Wörtern. Zweiter Satz mit vielen Wörtern. Dritter Satz.";
+
+    relay.queue("client-1", { type: "dmAnswer", text });
+    await relay.idle();
+
+    expect(transport.sent.length).toBeGreaterThan(1);
+    for (const { message } of transport.sent) {
+      expect(spoken(message).startsWith("WAV:")).toBe(true);
+    }
+    expect(transport.sent.map(({ message }) => spoken(message))).not.toContain(`WAV:${text}`);
+  });
+
+  it("splits and retries a failed synthesis", async () => {
+    const transport = fakeTransport();
+    const synthesizer = fakeSynthesizer();
+    vi.mocked(synthesizer.synthesize).mockImplementation(async (text: string) => {
+      if (text.length > 40) throw new Error("piper overload");
+      return Buffer.from(`WAV:${text}`, "utf8");
+    });
+    const relay = createTtsRelay({ transport, synthesizer, maxChars: 30 });
+
+    relay.queue("client-1", {
+      type: "dmAnswer",
+      text: "Ein langer Satz mit vielen Wörtern. Noch ein langer Satz mit vielen Wörtern.",
+    });
+    await relay.idle();
+
+    expect(transport.sent.length).toBeGreaterThan(1);
+    for (const { message } of transport.sent) {
+      expect(spoken(message).startsWith("WAV:")).toBe(true);
+    }
+  });
 });

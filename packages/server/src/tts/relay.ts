@@ -37,6 +37,7 @@ interface VoiceLine {
 /** Keep frames comfortably below the hub's 2 MiB WebSocket payload cap. */
 const MAX_AUDIO_BASE64 = 1_400_000;
 const DEFAULT_CACHE_LIMIT = 200;
+const MIN_CHUNK_CHARS = 120;
 
 /**
  * Turns already-public chat lines into ordered audio messages.
@@ -74,18 +75,58 @@ export function createTtsRelay(options: TtsRelayOptions): TtsRelay {
     return [];
   };
 
+  const deliverAudio = (
+    target: { type: "client"; clientId: string } | { type: "broadcast" },
+    line: VoiceLine,
+    wav: Buffer,
+  ): void => {
+    const audio = wav.toString("base64");
+    if (audio.length > MAX_AUDIO_BASE64) {
+      logger.warn(`Skipping oversized TTS audio (${audio.length} base64 chars)`);
+      return;
+    }
+    const message: TtsAudioMessage = {
+      type: "ttsAudio",
+      id: `tts_${randomId()}`,
+      speaker: line.speaker,
+      mimeType: "audio/wav",
+      audio,
+    };
+    if (target.type === "client") {
+      options.transport.sendTo(target.clientId, message);
+    } else {
+      options.transport.broadcast(message);
+    }
+  };
+
   const sendAudio = async (
     target: { type: "client"; clientId: string } | { type: "broadcast" },
     line: VoiceLine,
     chunk: string,
   ): Promise<void> => {
+    const text = chunk.trim();
+    if (text.length === 0) return;
+
     const emotion = emotionForSpeaker(line.speaker);
-    const key = `${emotion}\u0000${chunk}`;
+    const key = `${emotion}\u0000${text}`;
     const cached = cache.get(key);
     let wav: Buffer | null = cached ?? null;
 
     if (cached === undefined) {
-      wav = await options.synthesizer.synthesize(chunk, line.speaker);
+      try {
+        wav = await options.synthesizer.synthesize(text, line.speaker);
+      } catch (error) {
+        if (text.length > MIN_CHUNK_CHARS) {
+          const parts = splitTtsText(text, Math.max(MIN_CHUNK_CHARS, Math.floor(text.length / 2)));
+          if (parts.length > 1) {
+            for (const part of parts) {
+              await sendAudio(target, line, part);
+            }
+            return;
+          }
+        }
+        throw error;
+      }
       if (wav !== null) {
         cache.delete(key);
         cache.set(key, wav);
@@ -104,22 +145,23 @@ export function createTtsRelay(options: TtsRelayOptions): TtsRelay {
 
     const audio = wav.toString("base64");
     if (audio.length > MAX_AUDIO_BASE64) {
+      if (text.length > MIN_CHUNK_CHARS) {
+        const parts = splitTtsText(text, Math.max(MIN_CHUNK_CHARS, Math.floor(text.length / 2)));
+        if (parts.length > 1) {
+          logger.warn(
+            `TTS audio too large (${audio.length} base64 chars), splitting "${line.speaker}" chunk into ${parts.length} parts`,
+          );
+          for (const part of parts) {
+            await sendAudio(target, line, part);
+          }
+          return;
+        }
+      }
       logger.warn(`Skipping oversized TTS audio (${audio.length} base64 chars)`);
       return;
     }
 
-    const message: TtsAudioMessage = {
-      type: "ttsAudio",
-      id: `tts_${randomId()}`,
-      speaker: line.speaker,
-      mimeType: "audio/wav",
-      audio,
-    };
-    if (target.type === "client") {
-      options.transport.sendTo(target.clientId, message);
-    } else {
-      options.transport.broadcast(message);
-    }
+    deliverAudio(target, line, wav);
   };
 
   const speak = async (
