@@ -1,13 +1,17 @@
 import {
   NpcProfileSchema,
   QuestSchema,
+  type AdventurePublicRelationInput,
+  type JournalSource,
   type KnownNpc,
   type KnownNpcsMessage,
+  type KnownQuestLink,
   type Npc,
   type NpcProfile,
   type Quest,
   type Scene,
   type TurnStateInput,
+  type UpdateNpcJournalMessage,
 } from "@virtual-dm/shared";
 
 import { containsProtectedTexts } from "./beats";
@@ -128,6 +132,144 @@ function displayNameForProfile(profile: NpcProfile, npc: Npc | undefined): strin
   return name.length > 0 ? name.slice(0, 200) : profile.npcId;
 }
 
+/**
+ * Seed explicitly public starting relations from adventure.md into profiles.
+ * Idempotent: deduplicates on target + normalized label. Never derives public
+ * relations from hidden DM `Npc.relationships` or secrets.
+ */
+export function seedAdventureRelations(
+  relations: readonly AdventurePublicRelationInput[],
+  npcs: readonly Npc[],
+  profiles: NpcProfile[],
+  pc: { id: string; name: string } | null,
+  now: () => Date,
+): string[] {
+  const npcById = new Map(npcs.map((npc) => [npc.id, npc]));
+  const at = now().toISOString();
+  const changed = new Set<string>();
+
+  const ensureProfile = (npcId: string): NpcProfile => {
+    let profile = profiles.find((candidate) => candidate.npcId === npcId);
+    if (profile === undefined) {
+      profile = NpcProfileSchema.parse({ npcId, name: npcById.get(npcId)?.name ?? "" });
+      profiles.push(profile);
+    } else if (!profile.name && npcById.get(npcId)?.name) {
+      profile.name = npcById.get(npcId)!.name;
+    }
+    return profile;
+  };
+
+  for (const relation of relations) {
+    if (relation.public === false || !npcById.has(relation.from)) continue;
+    if (relation.to !== "pc" && !npcById.has(relation.to)) continue;
+    const targetId = relation.to === "pc" ? pc?.id ?? null : relation.to;
+    if (targetId === null) continue;
+
+    const sourceProfile = ensureProfile(relation.from);
+    if (relation.to !== "pc") {
+      ensureProfile(relation.to);
+    }
+    const exists = sourceProfile.relations.some(
+      (entry) => entry.targetNpcId === targetId && normalize(entry.label) === normalize(relation.label),
+    );
+    if (exists) continue;
+    if (sourceProfile.relations.length >= 50) continue;
+    sourceProfile.relations.push({
+      targetNpcId: targetId,
+      label: relation.label,
+      attitude: relation.attitude ?? "unknown",
+      sceneId: null,
+      at,
+      turnId: null,
+      source: "adventure",
+    });
+    changed.add(sourceProfile.npcId);
+    if (relation.to !== "pc") changed.add(relation.to);
+  }
+  return [...changed];
+}
+
+/**
+ * Apply a player's explicit journal edit. Only `player`-source entries are
+ * replaced; adventure/system/DM provenance stays intact. All ids, lengths and
+ * targets are validated so edits cannot unlock secrets or invent NPCs/quests.
+ */
+export function applyPlayerJournalEdit(
+  edit: UpdateNpcJournalMessage,
+  context: {
+    npcs: readonly Npc[];
+    profiles: NpcProfile[];
+    quests: readonly Quest[];
+    pcId: string | null;
+  },
+): string[] {
+  const profile = context.profiles.find((candidate) => candidate.npcId === edit.npcId);
+  if (profile === undefined) return [];
+  const npcIds = new Set(context.npcs.map((npc) => npc.id));
+  if (context.pcId !== null) npcIds.add(context.pcId);
+  const questIds = new Set(context.quests.map((quest) => quest.id));
+  const at = new Date().toISOString();
+
+  const keep = <T extends { source: JournalSource }>(entries: T[]): T[] =>
+    entries.filter((entry) => entry.source !== "player");
+
+  if (edit.relations !== undefined) {
+    const existing = keep(profile.relations);
+    const seen = new Set(existing.map((entry) => `${entry.targetNpcId}|${normalize(entry.label)}`));
+    for (const rel of edit.relations) {
+      const label = rel.label.trim().slice(0, 200);
+      if (label.length === 0 || !npcIds.has(rel.targetNpcId)) continue;
+      const key = `${rel.targetNpcId}|${normalize(label)}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      existing.push({
+        targetNpcId: rel.targetNpcId,
+        label,
+        attitude: rel.attitude,
+        sceneId: null,
+        at,
+        turnId: null,
+        source: "player",
+      });
+    }
+    profile.relations = existing.slice(0, 50);
+  }
+
+  if (edit.knowledge !== undefined) {
+    const existing = keep(profile.knowledge);
+    const seen = new Set(existing.map((entry) => normalize(entry.text)));
+    for (const raw of edit.knowledge) {
+      const text = raw.trim().slice(0, 1000);
+      if (text.length === 0) continue;
+      const key = normalize(text);
+      if (seen.has(key)) continue;
+      seen.add(key);
+      existing.push({ text, sceneId: null, at, turnId: null, source: "player" });
+    }
+    profile.knowledge = existing.slice(0, 50);
+  }
+
+  if (edit.questIds !== undefined) {
+    const preserved = new Set(
+      profile.questIds.filter((id) => (profile.questSources[id] ?? "dm") !== "player"),
+    );
+    const questSources = Object.fromEntries(
+      Object.entries(profile.questSources).filter(([, source]) => source !== "player"),
+    );
+    for (const id of edit.questIds) {
+      if (!questIds.has(id)) continue;
+      preserved.add(id);
+      if (questSources[id] === undefined) {
+        questSources[id] = "player";
+      }
+    }
+    profile.questIds = [...preserved].slice(0, 50);
+    profile.questSources = questSources;
+  }
+
+  return [profile.npcId];
+}
+
 /** Build the panel message from public profiles only. */
 export function buildKnownNpcs(
   npcs: Npc[],
@@ -135,10 +277,17 @@ export function buildKnownNpcs(
   quests: Quest[],
   scenes: Scene[],
   playerNotes: ReadonlyMap<string, string> = new Map(),
+  pc: { id: string; name: string } | null = null,
 ): KnownNpcsMessage {
   const npcById = new Map(npcs.map((npc) => [npc.id, npc]));
   const questById = new Map(quests.map((quest) => [quest.id, quest]));
   const sceneNames = new Map(scenes.map((scene) => [scene.id, scene.name.slice(0, 200)]));
+  const questCatalog: KnownQuestLink[] = quests.slice(0, 100).map((quest) => ({
+    id: quest.id,
+    title: quest.title,
+    status: quest.status,
+    source: "dm",
+  }));
 
   const known: KnownNpc[] = [];
   for (const profile of profiles) {
@@ -147,11 +296,13 @@ export function buildKnownNpcs(
     const relations = profile.relations.slice(0, 50).map((relation) => {
       const targetNpc = npcById.get(relation.targetNpcId);
       const targetProfile = profiles.find((candidate) => candidate.npcId === relation.targetNpcId);
+      const pcMatch = pc?.id === relation.targetNpcId ? { name: pc.name } : undefined;
       return {
         targetNpcId: relation.targetNpcId,
-        targetName: displayNameForProfile(targetProfile ?? NpcProfileSchema.parse({ npcId: relation.targetNpcId, name: relation.targetNpcId }), targetNpc),
+        targetName: pcMatch?.name ?? displayNameForProfile(targetProfile ?? NpcProfileSchema.parse({ npcId: relation.targetNpcId, name: relation.targetNpcId }), targetNpc),
         label: relation.label,
         attitude: relation.attitude,
+        source: relation.source,
       };
     });
     known.push({
@@ -176,12 +327,18 @@ export function buildKnownNpcs(
         sceneId: entry.sceneId,
         at: entry.at,
         turnId: entry.turnId,
+        source: entry.source,
       })),
       quests: profile.questIds
         .map((id) => questById.get(id))
         .filter((quest): quest is Quest => quest !== undefined)
         .slice(0, 50)
-        .map((quest) => ({ id: quest.id, title: quest.title, status: quest.status })),
+        .map((quest) => ({
+          id: quest.id,
+          title: quest.title,
+          status: quest.status,
+          source: profile.questSources[quest.id] ?? "dm",
+        })),
       relations,
       playerNote: playerNotes.get(profile.npcId) ?? "",
       isStub,
@@ -195,7 +352,7 @@ export function buildKnownNpcs(
     return (b.lastSeenAt ?? "").localeCompare(a.lastSeenAt ?? "");
   });
 
-  return { type: "knownNpcs", npcs: known };
+  return { type: "knownNpcs", npcs: known, questCatalog };
 }
 
 function applyQuestProposals(
@@ -357,7 +514,7 @@ function applyProfileProposals(
         const key = normalize(clean);
         if (seen.has(key)) continue;
         seen.add(key);
-        knowledge.push({ text: clean, sceneId: context.scene.id, at, turnId: context.turnId });
+        knowledge.push({ text: clean, sceneId: context.scene.id, at, turnId: context.turnId, source: "dm" });
       }
       if (knowledge.length !== profile.knowledge.length) { profile.knowledge = knowledge; fields.push("knowledge"); }
     }
@@ -383,7 +540,7 @@ function applyProfileProposals(
         if (!targetProfile.name && (targetNpc?.name || targetName)) targetProfile.name = (targetNpc?.name ?? targetName ?? "").slice(0, 200);
         const exists = profile.relations.find((r) => r.targetNpcId === rel.targetNpcId && normalize(r.label) === normalize(label));
         if (!exists) {
-          profile.relations.push({ targetNpcId: rel.targetNpcId, label, attitude: rel.attitude ?? "unknown", sceneId: context.scene.id, at, turnId: context.turnId });
+          profile.relations.push({ targetNpcId: rel.targetNpcId, label, attitude: rel.attitude ?? "unknown", sceneId: context.scene.id, at, turnId: context.turnId, source: "dm" });
           if (profile.relations.length > 50) profile.relations = profile.relations.slice(-50);
           fields.push("relations");
           if (targetProfileExisting === undefined && !result.changedProfileIds.includes(targetProfile.npcId)) {

@@ -3,9 +3,11 @@ import {
   resolveComposerTargets,
   type CheckDecisionChoice,
   type KnownNpc,
+  type KnownQuestLink,
   type RollCheckMessage,
   type SceneNpc,
   type ServerMessage,
+  type UpdateNpcJournalMessage,
 } from "@virtual-dm/shared";
 
 import { buildActorImport, listCharacterActors, type ActorOption } from "./actor";
@@ -33,6 +35,7 @@ let pcLabel: string | null = null;
 let sceneTitle: string | null = null;
 let sceneNpcs: SceneNpc[] = [];
 let knownNpcs: KnownNpc[] = [];
+let questCatalog: KnownQuestLink[] = [];
 
 function log(line: string, speaker?: string): void {
   console.log(`${MODULE_ID} | ${line}`);
@@ -58,6 +61,7 @@ function refreshPanel(): void {
     sceneTitle,
     sceneNpcs,
     knownNpcs,
+    questCatalog,
   });
 }
 
@@ -183,6 +187,15 @@ function saveNpcNote(npcId: string, note: string): void {
     return;
   }
   client.send({ type: "updateNpcNote", npcId, note });
+}
+
+function saveNpcJournal(edit: Omit<UpdateNpcJournalMessage, "type">): void {
+  const client = socket;
+  if (!client || !client.connected) {
+    log("Nicht verbunden – Journal nicht gespeichert.");
+    return;
+  }
+  client.send({ type: "updateNpcJournal", ...edit });
 }
 
 /**
@@ -325,6 +338,7 @@ function handleServerMessage(message: ServerMessage): void {
 
     case "knownNpcs":
       knownNpcs = message.npcs;
+      questCatalog = message.questCatalog;
       refreshPanel();
       return;
 
@@ -414,6 +428,7 @@ function ensurePanel(): VirtualDmPanel {
     startScene,
     checkDecision: sendCheckDecision,
     saveNpcNote,
+    saveNpcJournal,
   });
   refreshPanel();
   return panel;

@@ -143,7 +143,7 @@ async function startTestServer() {
     logger: silentLogger,
   });
 
-  hub.onConnect((client) => orchestrator.sendSceneState(client.id));
+  hub.onConnect((client) => void orchestrator.sendSceneState(client.id));
   hub.onMessage((client, message) => {
     switch (message.type) {
       case "playerAction":

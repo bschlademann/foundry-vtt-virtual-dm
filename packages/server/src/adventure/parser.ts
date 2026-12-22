@@ -5,6 +5,7 @@ import {
   ADVENTURE_FORMAT,
   ADVENTURE_VERSION,
   AdventureCheckSchema,
+  AdventureKnownRelationsYamlSchema,
   AdventureCheckYamlSchema,
   AdventureFactsYamlSchema,
   AdventureLocationSchema,
@@ -16,6 +17,7 @@ import {
   type AdventureCheck,
   type AdventureLocation,
   type AdventureMeta,
+  type AdventurePublicRelation,
   type Fact,
   type Npc,
   type Scene,
@@ -36,6 +38,8 @@ export interface ParsedAdventure {
   facts: Fact[];
   locations: AdventureLocation[];
   checks: AdventureCheck[];
+  /** Explicitly public starting relations from `type: knownRelations` blocks. */
+  knownRelations: AdventurePublicRelation[];
   warnings: AdventureWarning[];
 }
 
@@ -101,6 +105,8 @@ const FACTS_KEYS = new Set(["type", "items"]);
 const FACT_KEYS = new Set(["id", "text", "truth", "secret"]);
 const LOCATION_KEYS = new Set(["type", "id", "name", "description", "parentId"]);
 const CHECK_KEYS = new Set(["type", "id", "kind", "skill", "ability", "dc", "reason"]);
+const KNOWN_RELATIONS_KEYS = new Set(["type", "relations"]);
+const KNOWN_RELATION_KEYS = new Set(["from", "to", "label", "attitude", "public"]);
 
 /**
  * Parse the Markdown adventure format from plan §5 without building a full
@@ -139,6 +145,7 @@ export function parseAdventure(markdown: string): ParsedAdventure {
   const facts: Fact[] = [];
   const locations: AdventureLocation[] = [];
   const checks: AdventureCheck[] = [];
+  const knownRelations: AdventurePublicRelation[] = [];
 
   const sceneIds = new Set<string>();
   const npcIds = new Set<string>();
@@ -249,6 +256,35 @@ export function parseAdventure(markdown: string): ParsedAdventure {
           parseCheckSection(data, section, checkIds, warnings, checks);
           break;
 
+        case "knownRelations":
+          warnUnknownKeys(data, KNOWN_RELATIONS_KEYS, "knownRelations", section.line, warnings);
+          if (Array.isArray(data.relations)) {
+            for (const [index, entry] of (data.relations as unknown[]).entries()) {
+              warnUnknownKeys(entry, KNOWN_RELATION_KEYS, `relations[${index}]`, section.line, warnings);
+            }
+          }
+          {
+            const result = AdventureKnownRelationsYamlSchema.safeParse(data);
+            if (!result.success) {
+              warnings.push({
+                line: section.line,
+                message: `Public starting relations are invalid: ${formatIssues(result.error.issues)}`,
+              });
+              break;
+            }
+            for (const relation of result.data.relations) {
+              if (relation.public !== true) {
+                warnings.push({
+                  line: section.line,
+                  message: `Non-public starting relation "${relation.from} -> ${relation.to}" is ignored.`,
+                });
+                continue;
+              }
+              knownRelations.push(relation);
+            }
+          }
+          break;
+
         default:
           warnings.push({
             line: section.line,
@@ -269,6 +305,7 @@ export function parseAdventure(markdown: string): ParsedAdventure {
     meta,
     scenes,
     npcs,
+    knownRelations,
     sceneIds,
     npcIds,
     factIds,
@@ -277,7 +314,7 @@ export function parseAdventure(markdown: string): ParsedAdventure {
     warnings,
   });
 
-  return { meta, scenes, npcs, facts, locations, checks, warnings };
+  return { meta, scenes, npcs, facts, locations, checks, knownRelations, warnings };
 }
 
 /**
@@ -641,6 +678,7 @@ interface ReferenceContext {
   meta: AdventureMeta;
   scenes: Scene[];
   npcs: Npc[];
+  knownRelations: AdventurePublicRelation[];
   sceneIds: Set<string>;
   npcIds: Set<string>;
   factIds: Set<string>;
@@ -650,7 +688,18 @@ interface ReferenceContext {
 }
 
 function validateReferences(context: ReferenceContext): void {
-  const { meta, scenes, npcs, sceneIds, npcIds, factIds, sceneLines, npcLines, warnings } = context;
+  const {
+    meta,
+    scenes,
+    npcs,
+    knownRelations,
+    sceneIds,
+    npcIds,
+    factIds,
+    sceneLines,
+    npcLines,
+    warnings,
+  } = context;
 
   if (meta.system !== "dnd5e") {
     warnings.push({
@@ -722,6 +771,21 @@ function validateReferences(context: ReferenceContext): void {
           message: `NPC "${npc.id}" has a relationship to unknown id "${edge.toId}".`,
         });
       }
+    }
+  }
+
+  for (const relation of knownRelations) {
+    if (!npcIds.has(relation.from)) {
+      warnings.push({
+        line: 1,
+        message: `Public starting relation references unknown source NPC "${relation.from}".`,
+      });
+    }
+    if (relation.to !== "pc" && !npcIds.has(relation.to)) {
+      warnings.push({
+        line: 1,
+        message: `Public starting relation references unknown target NPC "${relation.to}".`,
+      });
     }
   }
 }

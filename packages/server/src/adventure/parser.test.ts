@@ -132,6 +132,70 @@ describe("parseAdventure", () => {
     });
   });
 
+  it("parses explicitly public starting relations", () => {
+    const body = [
+      ...tavernSceneYaml(),
+      "",
+      "## NPC: Brok",
+      "",
+      "```yaml",
+      "type: npc",
+      "id: brok",
+      'ogas: { occupation: "Söldner", goal: "Lohn", attitude: "kühl", stake: "Karawane" }',
+      "```",
+      "",
+      "## NPC: Vael",
+      "",
+      "```yaml",
+      "type: npc",
+      "id: vael",
+      'ogas: { occupation: "Wirt", goal: "Ruhe", attitude: "freundlich", stake: "Taverne" }',
+      "```",
+      "",
+      "## Bekannte Startbeziehungen",
+      "",
+      "```yaml",
+      "type: knownRelations",
+      "relations:",
+      '  - { from: brok, to: pc, label: "misstraut dem Fremden", attitude: suspicious }',
+      '  - { from: brok, to: vael, label: "arbeitet mit ihm", attitude: friendly }',
+      "```",
+    ].join("\n");
+
+    const parsed = parseAdventure(adventure(body));
+
+    expect(parsed.warnings).toEqual([]);
+    expect(parsed.knownRelations).toEqual([
+      { from: "brok", to: "pc", label: "misstraut dem Fremden", attitude: "suspicious", public: true },
+      { from: "brok", to: "vael", label: "arbeitet mit ihm", attitude: "friendly", public: true },
+    ]);
+  });
+
+  it("warns on public starting relations with unknown or non-public fields", () => {
+    const body = [
+      ...tavernSceneYaml(),
+      "",
+      "## NPC: Brok",
+      "",
+      "```yaml",
+      "type: npc",
+      "id: brok",
+      'ogas: { occupation: "Söldner", goal: "Lohn", attitude: "kühl", stake: "Karawane" }',
+      "```",
+      "",
+      "```yaml",
+      "type: knownRelations",
+      "relations:",
+      '  - { from: brok, to: ghost, label: "geheim", public: false }',
+      "```",
+    ].join("\n");
+
+    const parsed = parseAdventure(adventure(body));
+
+    expect(parsed.knownRelations).toEqual([]);
+    expect(parsed.warnings.length).toBeGreaterThan(0);
+  });
+
   it("keeps parsing and reports unknown fields, types and dangling references", () => {
     const body = [
       ...tavernSceneYaml(["present: [brok, ghost]", "mystery: true"]),

@@ -107,7 +107,7 @@ const orchestrator = createOrchestrator({
 });
 
 hub.onConnect((client) => {
-  orchestrator.sendSceneState(client.id);
+  void orchestrator.sendSceneState(client.id);
 });
 hub.onMessage((client, message) => {
   switch (message.type) {
@@ -127,6 +127,10 @@ hub.onMessage((client, message) => {
       void orchestrator.updateNpcNote(client.id, message.npcId, message.note);
       return;
 
+    case "updateNpcJournal":
+      void orchestrator.updateNpcJournal(client.id, message);
+      return;
+
     default:
       bridge.handle(client.id, message);
   }
@@ -137,7 +141,7 @@ hub.onDisconnect((client) => {
 });
 
 await orchestrator.load();
-orchestrator.sendSceneState();
+await orchestrator.sendSceneState();
 
 logger.info(
   `WebSocket hub listening on ws://127.0.0.1:${hub.port} ` +

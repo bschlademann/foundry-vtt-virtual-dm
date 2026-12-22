@@ -886,7 +886,7 @@ describe("player NPC notes", () => {
 
     await orchestrator.updateNpcNote("cli_1", "brok", "Nur für mich.");
     const from = recorded.length;
-    orchestrator.sendSceneState();
+    await orchestrator.sendSceneState();
     const messages = recorded.slice(from).filter((entry) => entry.message.type === "knownNpcs");
 
     const broadcast = messages.find((entry) => entry.clientId === null)?.message;
@@ -913,6 +913,106 @@ describe("player NPC notes", () => {
 
     await orchestrator.updateNpcNote("cli_1", "brok", "x".repeat(5000));
     expect(savedPlayerNotes.at(-1)?.records[0]?.note).toHaveLength(4000);
+  });
+});
+
+describe("player journal edits", () => {
+  it("persists provenanced player entries without calling the LLM", async () => {
+    const { orchestrator, adapter, recorded, profiles, logs } = buildOrchestrator({ responses: [] });
+    await orchestrator.load();
+    const from = recorded.length;
+
+    await orchestrator.updateNpcJournal("cli_1", {
+      type: "updateNpcJournal",
+      npcId: "brok",
+      relations: [{ targetNpcId: "vael", label: "misstraut ihm", attitude: "suspicious" }],
+      knowledge: ["Beobachtet den Eingang"],
+      questIds: ["q-karawane"],
+    });
+
+    expect(adapter.calls).toEqual([]);
+    expect(recorded.slice(from).some((entry) => entry.clientId === "cli_1" && entry.message.type === "knownNpcs")).toBe(true);
+    expect(profiles.find((entry) => entry.npcId === "brok")?.knowledge).toEqual([
+      expect.objectContaining({ text: "Beobachtet den Eingang", source: "player" }),
+    ]);
+    expect(logs.some((entry) => entry.type === "playerJournalEdit")).toBe(true);
+  });
+
+  it("rejects unknown NPC ids and invalid targets", async () => {
+    const { orchestrator, recorded, profiles } = buildOrchestrator({ responses: [] });
+    await orchestrator.load();
+
+    await orchestrator.updateNpcJournal("cli_1", {
+      type: "updateNpcJournal",
+      npcId: "ghost",
+      knowledge: ["Erfunden"],
+    });
+    expect(notices(recorded)).toContain("NPC nicht gefunden.");
+
+    await orchestrator.updateNpcJournal("cli_1", {
+      type: "updateNpcJournal",
+      npcId: "brok",
+      relations: [{ targetNpcId: "ghost", label: "Erfunden", attitude: "neutral" }],
+      knowledge: ["   "],
+      questIds: ["q-unknown"],
+    });
+    expect(profiles.find((entry) => entry.npcId === "brok")?.relations).toEqual([]);
+    expect(profiles.find((entry) => entry.npcId === "brok")?.knowledge).toEqual([]);
+    expect(profiles.find((entry) => entry.npcId === "brok")?.questIds).toEqual([]);
+  });
+
+  it("seeds explicitly public starting relations from adventure.md on load", async () => {
+    const markdown = [
+      "---",
+      "format: virtual-dm-adventure",
+      "version: 1",
+      'title: "Testbeziehungen"',
+      "system: dnd5e",
+      "language: de",
+      "start: taverne",
+      "---",
+      "",
+      "# Taverne",
+      "",
+      "```yaml",
+      "type: scene",
+      "id: taverne",
+      "name: Taverne",
+      "location: Dorf",
+      "objective: Reden",
+      "mood: Ruhig",
+      "present: [brok]",
+      "```",
+      "",
+      "## NPC: Brok",
+      "",
+      "```yaml",
+      "type: npc",
+      "id: brok",
+      "name: Brok",
+      'ogas: { occupation: "Söldner", goal: "Lohn", attitude: "kühl", stake: "Karawane" }',
+      "secrets: [NIEMALS VERÖFFENTLICHEN]",
+      "```",
+      "",
+      "## Bekannte Startbeziehungen",
+      "",
+      "```yaml",
+      "type: knownRelations",
+      "relations:",
+      '  - { from: brok, to: pc, label: "dein Großvater", attitude: friendly }',
+      "```",
+    ].join("\n");
+    const { orchestrator, recorded, profiles } = buildOrchestrator({ responses: [], adventure: markdown });
+    await orchestrator.load();
+    await orchestrator.sendSceneState();
+
+    const published = recorded.find((entry) => entry.clientId === null && entry.message.type === "knownNpcs");
+    expect(published?.message.type).toBe("knownNpcs");
+    const brok = profiles.find((entry) => entry.npcId === "brok");
+    expect(brok?.relations).toEqual([
+      expect.objectContaining({ targetNpcId: "pc-ActorAelin00001", label: "dein Großvater", source: "adventure" }),
+    ]);
+    expect(JSON.stringify(published)).not.toContain("NIEMALS VERÖFFENTLICHEN");
   });
 });
 

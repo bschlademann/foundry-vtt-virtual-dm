@@ -3,6 +3,7 @@ import {
   ABILITY_LABELS_DE,
   SKILL_LABELS_DE,
   type Fact,
+  type KnownNpc,
   type Npc,
   type NpcProfile,
   type PcSheet,
@@ -73,20 +74,17 @@ export interface TurnBriefing {
   gatedFactIds?: string[];
 }
 
-/** The public slice used for an out-of-character answer. */
+/** The public, player-scoped slice used for an out-of-character answer. */
 export interface OocBriefing {
   campaignTitle: string | null;
-  scene: Scene | null;
-  npcs: Npc[];
+  sceneName: string | null;
+  sceneLocation: string | null;
+  /** Only the public panel profiles relevant to this question (owner-scoped). */
+  npcs: KnownNpc[];
   pc: PcSheet | null;
-  /** Public recent turns (narration/dialogue/outcomes) for context; no secrets. */
-  history: TurnHistoryEntry[];
+  /** Full persisted public history; only targeted snippets are selected. */
+  fullHistory: TurnHistoryEntry[];
   question: string;
-  /** Public NPC journal; never DM-only state. */
-  profiles?: NpcProfile[];
-  quests?: Quest[];
-  /** Full persisted public history; only relevant snippets are selected. */
-  fullHistory?: TurnHistoryEntry[];
 }
 
 /** The rolled check the second pass has to narrate. */
@@ -305,46 +303,63 @@ function describeCheckMath(check: AftermathCheck): string {
 /**
  * Build the user-role message for an OOC question.
  *
- * Deliberately limited to public material: no secret facts, no NPC knowledge
- * states, no goals/stakes and no DM-only secrets. It *does* include recent
- * public turns (what was said/done at the table) so clarifying OOC questions can
- * refer to the conversation.
+ * Public, asking-player-scoped material only: scene name/location, the relevant
+ * NPC's public panel profile plus that player's own private note, and targeted
+ * snippets from the public turn history. No DM scene/NPC descriptions, no
+ * secrets, no goals/stakes and no other players' notes.
  */
 export function buildOocBriefing(briefing: OocBriefing): string {
-  const { campaignTitle, scene, npcs, pc, history, question } = briefing;
+  const { campaignTitle, sceneName, sceneLocation, npcs, pc, fullHistory, question } = briefing;
   const lines: string[] = [];
 
   if (campaignTitle !== null) {
     lines.push("# Campaign", campaignTitle, "");
   }
 
-  if (scene !== null) {
+  if (sceneName !== null) {
     lines.push("# Public scene");
-    lines.push(`Name: ${scene.name}`);
-    if (scene.location.length > 0) {
-      lines.push(`Location: ${scene.location}`);
-    }
-    if (scene.description.length > 0) {
-      lines.push("", scene.description);
+    lines.push(`Name: ${sceneName}`);
+    if (sceneLocation !== null && sceneLocation.length > 0) {
+      lines.push(`Location: ${sceneLocation}`);
     }
     lines.push("");
   }
 
   if (npcs.length > 0) {
-    lines.push("# NPCs present");
-    for (const npc of npcs) {
-      lines.push(`## ${npc.name}`);
-      if (npc.ogas.occupation.length > 0) {
-        lines.push(`Occupation: ${npc.ogas.occupation}`);
+    lines.push("# Known NPCs relevant to this question");
+    for (const npc of npcs.slice(0, 8)) {
+      lines.push(`## ${npc.name}${npc.isStub ? " (only mentioned, not yet met)" : ""}`);
+      if (npc.occupation.length > 0) {
+        lines.push(`Occupation: ${clip(npc.occupation, 200)}`);
       }
-      if (npc.description.length > 0) {
-        lines.push(`Description: ${npc.description}`);
+      if (npc.appearance.length > 0) {
+        lines.push(`Appearance: ${clip(npc.appearance, 300)}`);
+      }
+      for (const entry of npc.knowledge.slice(-10)) {
+        lines.push(`- [${entry.source}] ${clip(entry.text, 300)}`);
+      }
+      if (npc.relations.length > 0) {
+        lines.push(
+          `Known relations: ${npc.relations
+            .slice(0, 10)
+            .map((rel) => `${rel.targetName}: ${clip(rel.label, 200)} [${rel.source}]`)
+            .join(" · ")}`,
+        );
+      }
+      if (npc.quests.length > 0) {
+        lines.push(
+          `Linked quests: ${npc.quests
+            .slice(0, 10)
+            .map((quest) => `${quest.title} (${quest.status}) [${quest.source}]`)
+            .join(" · ")}`,
+        );
+      }
+      if (npc.playerNote.length > 0) {
+        lines.push(`Player's own private note (only for this player): ${clip(npc.playerNote, 1000)}`);
       }
       lines.push("");
     }
   }
-
-  appendPublicJournal(lines, briefing.profiles ?? [], briefing.quests ?? []);
 
   if (pc !== null) {
     lines.push("# Player character");
@@ -352,7 +367,7 @@ export function buildOocBriefing(briefing: OocBriefing): string {
     lines.push("");
   }
 
-  const relevant = selectRelevantHistory(question, briefing.fullHistory ?? history);
+  const relevant = selectRelevantHistory(question, fullHistory);
   if (relevant.length > 0) {
     lines.push("# Relevant public history snippets");
     appendHistory(lines, relevant);
@@ -363,6 +378,22 @@ export function buildOocBriefing(briefing: OocBriefing): string {
   lines.push(question);
 
   return lines.join("\n").trim();
+}
+
+/** Pick the public profiles actually named in an OOC question (never all). */
+export function selectRelevantOocNpcs(npcs: readonly KnownNpc[], question: string): KnownNpc[] {
+  const needle = question.toLocaleLowerCase("de");
+  return npcs
+    .filter(
+      (npc) =>
+        npc.name.toLocaleLowerCase("de").includes(needle) ||
+        (needle.length >= 3 && needle.includes(npc.name.toLocaleLowerCase("de"))) ||
+        npc.aliases.some((alias) => {
+          const lower = alias.toLocaleLowerCase("de");
+          return lower.length >= 3 && needle.includes(lower);
+        }),
+    )
+    .slice(0, 8);
 }
 
 /** Facts that are available in the current beat slice, never gated ones. */

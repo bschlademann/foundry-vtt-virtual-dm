@@ -79,9 +79,24 @@ export const ABILITY_LABELS_DE: Record<AbilityKey, string> = {
 export const CheckKindSchema = z.enum(["skill", "ability"]);
 export type CheckKind = z.infer<typeof CheckKindSchema>;
 
-/** How a d20 check is rolled. The player chooses this from the offer. */
+/** How a d20 check is rolled. The server fixes this from the circumstances. */
 export const RollModeSchema = z.enum(["normal", "advantage", "disadvantage"]);
 export type RollMode = z.infer<typeof RollModeSchema>;
+
+/** Origin of a PC-visible journal entry; never user-supplied. */
+export const JOURNAL_SOURCES = ["adventure", "system", "dm", "player"] as const;
+export const JournalSourceSchema = z.enum(JOURNAL_SOURCES);
+export type JournalSource = z.infer<typeof JournalSourceSchema>;
+
+export const PUBLIC_RELATION_ATTITUDES = [
+  "friendly",
+  "neutral",
+  "hostile",
+  "suspicious",
+  "unknown",
+] as const;
+export const PublicRelationAttitudeSchema = z.enum(PUBLIC_RELATION_ATTITUDES);
+export type PublicRelationAttitude = z.infer<typeof PublicRelationAttitudeSchema>;
 
 /** Player decision on an offered check. `cancel` declines it without rolling. */
 export const CheckDecisionChoiceSchema = z.enum(["roll", "cancel"]);
@@ -250,11 +265,33 @@ export const CheckErrorMessageSchema = z.object({
   message: z.string().min(1).max(500),
 });
 
-/** Player edits their own private note for a known NPC (stored in profile). */
+/** Player edits their own private note for a known NPC (never in prompts). */
 export const UpdateNpcNoteMessageSchema = z.object({
   type: z.literal("updateNpcNote"),
   npcId: idString,
   note: z.string().max(4000),
+});
+
+/**
+ * Player edits their own public journal entries for an NPC. Only `player`-source
+ * entries are replaced; adventure/system/DM entries keep their provenance. The
+ * server validates all ids and lengths and never accepts a `source` field.
+ */
+export const UpdateNpcJournalMessageSchema = z.object({
+  type: z.literal("updateNpcJournal"),
+  npcId: idString,
+  relations: z
+    .array(
+      z.object({
+        targetNpcId: idString,
+        label: z.string().min(1).max(200),
+        attitude: PublicRelationAttitudeSchema.default("unknown"),
+      }),
+    )
+    .max(50)
+    .optional(),
+  knowledge: z.array(z.string().min(1).max(1000)).max(50).optional(),
+  questIds: z.array(idString).max(50).optional(),
 });
 
 export const ClientMessageSchema = z.discriminatedUnion("type", [
@@ -268,6 +305,7 @@ export const ClientMessageSchema = z.discriminatedUnion("type", [
   CheckResultMessageSchema,
   CheckErrorMessageSchema,
   UpdateNpcNoteMessageSchema,
+  UpdateNpcJournalMessageSchema,
 ]);
 
 export type ClientMessage = z.infer<typeof ClientMessageSchema>;
@@ -401,19 +439,22 @@ export const KnownNpcKnowledgeSchema = z.object({
   sceneId: idString.nullable(),
   at: z.iso.datetime(),
   turnId: idString.nullable(),
+  source: JournalSourceSchema.default("dm"),
 });
 
 export const KnownQuestLinkSchema = z.object({
   id: idString,
   title: labelString,
   status: z.enum(["open", "active", "completed", "failed"]),
+  source: JournalSourceSchema.default("dm"),
 });
 
 export const KnownNpcRelationSchema = z.object({
   targetNpcId: idString,
   targetName: labelString,
   label: z.string().min(1).max(200),
-  attitude: z.enum(["friendly", "neutral", "hostile", "suspicious", "unknown"]),
+  attitude: PublicRelationAttitudeSchema,
+  source: JournalSourceSchema.default("dm"),
 });
 
 export const KnownNpcSchema = z.object({
@@ -441,6 +482,8 @@ export const KnownNpcSchema = z.object({
 export const KnownNpcsMessageSchema = z.object({
   type: z.literal("knownNpcs"),
   npcs: z.array(KnownNpcSchema).max(100),
+  /** All public quests the player may link to an NPC in the journal. */
+  questCatalog: z.array(KnownQuestLinkSchema).max(100).default([]),
 });
 
 export const ServerMessageSchema = z.discriminatedUnion("type", [
@@ -476,4 +519,5 @@ export type KnownNpcRelation = z.infer<typeof KnownNpcRelationSchema>;
 export type KnownNpc = z.infer<typeof KnownNpcSchema>;
 export type KnownNpcsMessage = z.infer<typeof KnownNpcsMessageSchema>;
 export type UpdateNpcNoteMessage = z.infer<typeof UpdateNpcNoteMessageSchema>;
+export type UpdateNpcJournalMessage = z.infer<typeof UpdateNpcJournalMessageSchema>;
 export type ServerMessage = z.infer<typeof ServerMessageSchema>;

@@ -5,6 +5,7 @@ import {
   FactSchema,
   KnowledgeStateSchema,
   OgasSchema,
+  PublicRelationAttitudeSchema,
   RelationshipKindSchema,
 } from "./domain";
 import { ABILITY_KEYS, CheckKindSchema, SKILL_KEYS } from "./protocol";
@@ -121,6 +122,31 @@ export const AdventureLocationYamlSchema = z.object({
 
 export type AdventureLocationYaml = z.infer<typeof AdventureLocationYamlSchema>;
 
+/**
+ * Public starting relationships authored explicitly in adventure.md.
+ * Unlike `AdventureRelationshipSchema` (DM state), these are PC-visible from
+ * the start and never derived from hidden NPC relationships.
+ */
+export const AdventurePublicRelationSchema = z.object({
+  from: DomainIdSchema,
+  /** `pc` resolves to the imported player character; no stub profile is made. */
+  to: z.union([DomainIdSchema, z.literal("pc")]),
+  label: z.string().min(1).max(200),
+  attitude: PublicRelationAttitudeSchema.default("unknown"),
+  /** Must be `true` to be published; explicit `false` is ignored with a warning. */
+  public: z.boolean().default(true),
+});
+
+export type AdventurePublicRelation = z.infer<typeof AdventurePublicRelationSchema>;
+export type AdventurePublicRelationInput = z.input<typeof AdventurePublicRelationSchema>;
+
+export const AdventureKnownRelationsYamlSchema = z.object({
+  type: z.literal("knownRelations"),
+  relations: z.array(AdventurePublicRelationSchema).min(1).max(200),
+});
+
+export type AdventureKnownRelationsYaml = z.infer<typeof AdventureKnownRelationsYamlSchema>;
+
 /** A named location after parsing; the section heading fills in `name`. */
 export const AdventureLocationSchema = z.object({
   id: DomainIdSchema,
@@ -171,6 +197,7 @@ export const AdventureEntityYamlSchema = z.union([
   AdventureFactsYamlSchema,
   AdventureLocationYamlSchema,
   AdventureCheckYamlSchema,
+  AdventureKnownRelationsYamlSchema,
 ]);
 
 export type AdventureEntityYaml = z.infer<typeof AdventureEntityYamlSchema>;

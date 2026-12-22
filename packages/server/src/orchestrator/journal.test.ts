@@ -1,7 +1,14 @@
-import type { Npc, NpcProfile, Quest, Scene } from "@virtual-dm/shared";
+import type { AdventurePublicRelationInput, Npc, NpcProfile, Quest, Scene } from "@virtual-dm/shared";
 import { describe, expect, it } from "vitest";
 
-import { applyJournal, buildKnownNpcs, completeQuestsFromKnownFacts, touchEncounters } from "./journal";
+import {
+  applyJournal,
+  applyPlayerJournalEdit,
+  buildKnownNpcs,
+  completeQuestsFromKnownFacts,
+  seedAdventureRelations,
+  touchEncounters,
+} from "./journal";
 
 const now = () => new Date("2026-12-19T18:20:00.000Z");
 const turnId = "turn_test";
@@ -127,6 +134,7 @@ describe("applyJournal", () => {
         lastSeen: null,
         knowledge: [],
         questIds: [],
+        questSources: {},
         relations: [],
       },
     ];
@@ -288,9 +296,10 @@ describe("buildKnownNpcs", () => {
         firstSeen: { sceneId: "taverne", at: now().toISOString(), turnId },
         lastSeen: { sceneId: "taverne", at: now().toISOString(), turnId },
         knowledge: [
-          { text: "Brok bewacht die Karawane", sceneId: "taverne", at: now().toISOString(), turnId },
+          { text: "Brok bewacht die Karawane", sceneId: "taverne", at: now().toISOString(), turnId, source: "dm" },
         ],
         questIds: ["q-karawane"],
+        questSources: { "q-karawane": "dm" },
         relations: [],
       },
     ];
@@ -332,6 +341,7 @@ describe("buildKnownNpcs", () => {
         lastSeen: null,
         knowledge: [],
         questIds: [],
+        questSources: {},
         relations: [],
       },
     ];
@@ -344,6 +354,126 @@ describe("buildKnownNpcs", () => {
   });
 });
 
+
+describe("seedAdventureRelations", () => {
+  const vael: Npc = { ...npc, id: "vael", name: "Vael", secrets: ["geheim"] };
+
+  it("seeds public starting relations idempotently and resolves pc to the active id", () => {
+    const profiles: NpcProfile[] = [];
+    const relations: AdventurePublicRelationInput[] = [
+      { from: "brok", to: "pc", label: "misstraut dem Fremden", attitude: "suspicious" },
+      { from: "brok", to: "vael", label: "arbeitet mit ihm", attitude: "friendly" },
+    ];
+
+    const first = seedAdventureRelations(relations, [npc, vael], profiles, { id: "pc-ActorAelin00001", name: "Aelin" }, now);
+    const second = seedAdventureRelations(relations, [npc, vael], profiles, { id: "pc-ActorAelin00001", name: "Aelin" }, now);
+
+    expect(first).toContain("brok");
+    expect(second).toEqual([]);
+    const brok = profiles.find((entry) => entry.npcId === "brok");
+    expect(brok?.relations).toHaveLength(2);
+    expect(brok?.relations[0]).toMatchObject({ targetNpcId: "pc-ActorAelin00001", source: "adventure" });
+    expect(brok?.relations[1]).toMatchObject({ targetNpcId: "vael", source: "adventure" });
+    expect(JSON.stringify(profiles)).not.toContain("geheim");
+  });
+
+  it("ignores unknown or non-public entries", () => {
+    const profiles: NpcProfile[] = [];
+    const changed = seedAdventureRelations(
+      [
+        { from: "ghost", to: "pc", label: "erfunden", attitude: "neutral", public: true },
+        { from: "brok", to: "ghost", label: "erfunden", attitude: "neutral", public: true },
+        { from: "brok", to: "pc", label: "geheim", attitude: "neutral", public: false } as unknown as AdventurePublicRelationInput,
+      ],
+      [npc],
+      profiles,
+      { id: "pc-ActorAelin00001", name: "Aelin" },
+      now,
+    );
+    expect(changed).toEqual([]);
+    expect(profiles).toEqual([]);
+  });
+});
+
+describe("applyPlayerJournalEdit", () => {
+  const quests: Quest[] = [
+    { id: "q1", title: "Karawane", status: "active", summary: "", npcIds: [], sceneId: null, targetFactId: null },
+  ];
+
+  it("preserves adventure/DM provenance and only replaces player-owned entries", () => {
+    const profile: NpcProfile = {
+      npcId: "brok",
+      name: "Brok",
+      occupation: "",
+      appearance: "",
+      aliases: [],
+      firstSeen: null,
+      lastSeen: null,
+      knowledge: [
+        { text: "Aus dem Abenteuer", sceneId: null, at: now().toISOString(), turnId: null, source: "adventure" },
+        { text: "Alte Notiz", sceneId: null, at: now().toISOString(), turnId: null, source: "player" },
+      ],
+      questIds: ["q1"],
+      questSources: { q1: "dm" },
+      relations: [
+        { targetNpcId: "pc-1", label: "Oma", attitude: "friendly", sceneId: null, at: now().toISOString(), turnId: null, source: "adventure" },
+      ],
+    };
+
+    applyPlayerJournalEdit(
+      {
+        type: "updateNpcJournal",
+        npcId: "brok",
+        relations: [{ targetNpcId: "vael", label: "misstraut ihm", attitude: "suspicious" }],
+        knowledge: ["Neue Beobachtung"],
+        questIds: ["q1", "q-unknown"],
+      },
+      { npcs: [npc, { ...npc, id: "vael" }], profiles: [profile], quests, pcId: "pc-1" },
+    );
+
+    expect(profile.knowledge.map((entry) => [entry.text, entry.source])).toEqual([
+      ["Aus dem Abenteuer", "adventure"],
+      ["Neue Beobachtung", "player"],
+    ]);
+    expect(profile.relations.map((entry) => [entry.label, entry.source])).toEqual([
+      ["Oma", "adventure"],
+      ["misstraut ihm", "player"],
+    ]);
+    expect(profile.questIds).toEqual(["q1"]);
+    expect(profile.questSources).toEqual({ q1: "dm" });
+  });
+
+  it("ignores invalid target ids, blank text and unknown quests", () => {
+    const profile: NpcProfile = {
+      npcId: "brok",
+      name: "Brok",
+      occupation: "",
+      appearance: "",
+      aliases: [],
+      firstSeen: null,
+      lastSeen: null,
+      knowledge: [],
+      questIds: [],
+      questSources: {},
+      relations: [],
+    };
+
+    applyPlayerJournalEdit(
+      {
+        type: "updateNpcJournal",
+        npcId: "brok",
+        relations: [{ targetNpcId: "ghost", label: "erfunden", attitude: "neutral" }],
+        knowledge: ["   "],
+        questIds: ["q-unknown"],
+      },
+      { npcs: [npc], profiles: [profile], quests, pcId: "pc-1" },
+    );
+
+    expect(profile.relations).toEqual([]);
+    expect(profile.knowledge).toEqual([]);
+    expect(profile.questIds).toEqual([]);
+  });
+});
 
 describe("completeQuestsFromKnownFacts", () => {
   it("completes a quest when its target fact is publicly known", () => {

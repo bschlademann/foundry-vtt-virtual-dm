@@ -17,6 +17,7 @@ import {
   type SceneNpc,
   type SceneStateMessage,
   type ServerMessage,
+  type UpdateNpcJournalMessage,
 } from "@virtual-dm/shared";
 
 import {
@@ -36,6 +37,7 @@ import { buildCheckDelivery, formatCheckOutcome } from "../roll-format";
 import {
   buildAftermathBriefing,
   buildOocBriefing,
+  selectRelevantOocNpcs,
   buildTurnBriefing,
   type TurnHistoryEntry,
 } from "./context";
@@ -56,7 +58,13 @@ import {
   type AcceptedTurn,
 } from "./turn";
 import { applyTurnState } from "./state";
-import { buildKnownNpcs, completeQuestsFromKnownFacts, touchEncounters } from "./journal";
+import {
+  applyPlayerJournalEdit,
+  buildKnownNpcs,
+  completeQuestsFromKnownFacts,
+  seedAdventureRelations,
+  touchEncounters,
+} from "./journal";
 
 const HISTORY_WINDOW = 6;
 const HISTORY_PERSIST_LIMIT = 20;
@@ -116,9 +124,11 @@ export interface Orchestrator {
   /** Drop pending check offers for a disconnected client. */
   cancelOffersForClient(clientId: string): number;
   /** Send the current scene + present NPCs to one client or to everyone. */
-  sendSceneState(clientId?: string): void;
+  sendSceneState(clientId?: string): Promise<void>;
   /** Update player-owned private NPC note (no LLM, no DM truth). */
   updateNpcNote(clientId: string, npcId: string, note: string): Promise<void>;
+  /** Edit player-source public journal entries for an NPC (no LLM). */
+  updateNpcJournal(clientId: string, edit: UpdateNpcJournalMessage): Promise<void>;
   /** Wait for in-flight turns (tests and graceful shutdown). */
   idle(): Promise<void>;
   readonly loaded: boolean;
@@ -340,20 +350,42 @@ export function createOrchestrator(options: OrchestratorOptions): Orchestrator {
     };
   };
 
-  const sendSceneState = (clientId?: string): void => {
+  const sendSceneState = async (clientId?: string): Promise<void> => {
     const message = buildSceneState();
     if (clientId === undefined) {
       transport.broadcast(message);
-      void sendKnownNpcs();
+      await sendKnownNpcs();
       return;
     }
     transport.sendTo(clientId, message);
-    void sendKnownNpcs(clientId);
+    await sendKnownNpcs(clientId);
   };
 
   let journalProfiles: NpcProfile[] = [];
   let journalQuests: Quest[] = [];
   let playerNotes: PlayerNoteRecord[] = [];
+
+  const pcInfo = (): { id: string; name: string } | null => {
+    const pc = options.getPc();
+    return pc === null ? null : { id: pcDomainId(pc.foundryActorId), name: pc.sheet.name };
+  };
+
+  const ensureAdventureRelations = async (): Promise<void> => {
+    const current = state;
+    if (current.status !== "ready" || current.adventure.knownRelations.length === 0) {
+      return;
+    }
+    const changed = seedAdventureRelations(
+      current.adventure.knownRelations,
+      current.adventure.npcs,
+      journalProfiles,
+      pcInfo(),
+      () => new Date(),
+    );
+    if (changed.length > 0) {
+      await persistJournal(journalProfiles, changed, journalQuests, []);
+    }
+  };
 
   const noteOwner = (clientId: string): string =>
     options.noteOwnerForClient?.(clientId) ?? clientId;
@@ -374,10 +406,12 @@ export function createOrchestrator(options: OrchestratorOptions): Orchestrator {
       journalQuests,
       current.adventure.scenes,
       notesForOwner(owner),
+      pcInfo(),
     );
   };
 
   const sendKnownNpcs = async (clientId?: string): Promise<void> => {
+    await ensureAdventureRelations();
     const current = state;
     if (current.status !== "ready") return;
     if (clientId !== undefined) {
@@ -389,7 +423,14 @@ export function createOrchestrator(options: OrchestratorOptions): Orchestrator {
     // The common message contains no private notes at all. Each connected
     // client then gets a personalised follow-up with only its owner's notes.
     transport.broadcast(
-      buildKnownNpcs(current.adventure.npcs, journalProfiles, journalQuests, current.adventure.scenes),
+      buildKnownNpcs(
+        current.adventure.npcs,
+        journalProfiles,
+        journalQuests,
+        current.adventure.scenes,
+        undefined,
+        pcInfo(),
+      ),
     );
     const ownersWithNotes = new Set(
       playerNotes.filter((entry) => entry.note.length > 0).map((entry) => entry.ownerId),
@@ -456,6 +497,42 @@ export function createOrchestrator(options: OrchestratorOptions): Orchestrator {
     await sendKnownNpcs(clientId);
   };
 
+  const updateNpcJournal = async (
+    clientId: string,
+    edit: UpdateNpcJournalMessage,
+  ): Promise<void> => {
+    const current = state;
+    const knownNpc =
+      journalProfiles.some((candidate) => candidate.npcId === edit.npcId) ||
+      (current.status === "ready" && current.adventure.npcs.some((candidate) => candidate.id === edit.npcId));
+    if (!knownNpc) {
+      notice("NPC nicht gefunden.", clientId);
+      return;
+    }
+    if (!journalProfiles.some((candidate) => candidate.npcId === edit.npcId)) {
+      const npc = current.status === "ready" ? current.adventure.npcs.find((candidate) => candidate.id === edit.npcId) : undefined;
+      const profile = NpcProfileSchema.parse({
+        npcId: edit.npcId,
+        name: npc?.name ?? "",
+        occupation: npc?.ogas.occupation ?? "",
+      });
+      journalProfiles = [...journalProfiles, profile];
+      await persistJournal(journalProfiles, [edit.npcId], journalQuests, []);
+    }
+
+    const changed = applyPlayerJournalEdit(edit, {
+      npcs: current.status === "ready" ? current.adventure.npcs : [],
+      profiles: journalProfiles,
+      quests: journalQuests,
+      pcId: pcInfo()?.id ?? null,
+    });
+    if (changed.length > 0) {
+      await persistJournal(journalProfiles, changed, journalQuests, []);
+      await appendLog({ type: "playerJournalEdit", clientId, npcId: edit.npcId, fields: Object.keys(edit).filter((key) => key !== "type" && key !== "npcId") });
+    }
+    await sendKnownNpcs(clientId);
+  };
+
   const advanceScene = async (
     clientId: string,
     loaded: ReadyState,
@@ -477,7 +554,7 @@ export function createOrchestrator(options: OrchestratorOptions): Orchestrator {
     }
     await appendLog({ type: "sceneTransition", clientId, fromSceneId: endedSceneId, toSceneId: nextScene.id });
     notice(`Szene beendet. Nächste Szene: ${nextScene.name}.`, clientId);
-    sendSceneState();
+    await sendSceneState();
   };
 
   const load = async (): Promise<void> => {
@@ -561,6 +638,7 @@ export function createOrchestrator(options: OrchestratorOptions): Orchestrator {
         logger.warn("Could not load player notes; starting fresh", error);
         playerNotes = [];
       }
+      await ensureAdventureRelations();
       logger.info(
         `Loaded adventure "${merged.meta.title}" ` +
           `(${merged.scenes.length} scenes, ${merged.npcs.length} NPCs, ` +
@@ -672,7 +750,7 @@ export function createOrchestrator(options: OrchestratorOptions): Orchestrator {
 
     const npcs = presentNpcs(scene, adventure);
     if (opening) {
-      sendSceneState();
+      await sendSceneState();
     }
 
     let speech: { targets: Npc[]; text: string } | null = null;
@@ -932,27 +1010,26 @@ export function createOrchestrator(options: OrchestratorOptions): Orchestrator {
     const pc = options.getPc();
     const current = state;
     let campaignTitle: string | null = null;
-    let scene: Scene | null = null;
-    let npcs: Npc[] = [];
+    let sceneName: string | null = null;
+    let sceneLocation: string | null = null;
 
     if (current.status === "ready") {
       campaignTitle = current.adventure.meta.title;
-      const pcId = pc === null ? "pc-unimported" : pcDomainId(pc.foundryActorId);
-      const adventure = resolvePcReferences(current.adventure, pcId);
-      scene = adventure.scenes.find((candidate) => candidate.id === current.sceneId) ?? null;
-      npcs = scene === null ? [] : presentNpcs(scene, adventure);
+      const scene = current.adventure.scenes.find((candidate) => candidate.id === current.sceneId);
+      sceneName = scene?.name ?? null;
+      sceneLocation = scene?.location ?? null;
     }
 
+    await ensureAdventureRelations();
+    const ownerProfiles = personalizedKnownNpcs(noteOwner(clientId));
     const briefing = buildOocBriefing({
       campaignTitle,
-      scene,
-      npcs,
+      sceneName,
+      sceneLocation,
+      npcs: selectRelevantOocNpcs(ownerProfiles?.npcs ?? [], question),
       pc: pc?.sheet ?? null,
-      history: history.slice(-HISTORY_WINDOW),
       fullHistory: history,
       question,
-      profiles: journalProfiles,
-      quests: journalQuests,
     });
 
     const completion = await adapter.complete({
@@ -1246,6 +1323,8 @@ export function createOrchestrator(options: OrchestratorOptions): Orchestrator {
     },
 
     updateNpcNote,
+
+    updateNpcJournal,
 
     async idle() {
       await Promise.allSettled([...running]);

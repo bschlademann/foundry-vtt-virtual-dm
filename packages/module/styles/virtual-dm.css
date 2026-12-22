@@ -431,7 +431,8 @@
   font-style: italic;
 }
 
-.virtual-dm .vdm-note {
+.virtual-dm .vdm-note,
+.virtual-dm .vdm-journal-edit {
   width: 100%;
   min-height: 72px;
   margin: 4px 0 8px;
@@ -442,6 +443,16 @@
   color: #dfe3ea;
   resize: vertical;
   font: inherit;
+}
+
+.virtual-dm .vdm-journal-edit {
+  min-height: 48px;
+}
+
+.virtual-dm .vdm-journal-source {
+  display: inline !important;
+  margin-left: 4px;
+  opacity: 0.75 !important;
 }
 
 .virtual-dm .vdm-note-actions {

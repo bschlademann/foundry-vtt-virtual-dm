@@ -107,9 +107,11 @@ const profile: NpcProfile = {
       sceneId: "taverne",
       at: "2026-12-19T18:12:00Z",
       turnId: "turn_1",
+      source: "dm",
     },
   ],
   questIds: ["q-karawane"],
+  questSources: { "q-karawane": "dm" },
   relations: [],
 };
 

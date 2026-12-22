@@ -1,7 +1,16 @@
 import { z } from "zod";
 
 import { AFFINITY_MAX, AFFINITY_MIN } from "./clamp";
-import { PcSheetSchema } from "./protocol";
+import {
+  JournalSourceSchema,
+  PcSheetSchema,
+  PublicRelationAttitudeSchema,
+  type JournalSource,
+  type PublicRelationAttitude,
+} from "./protocol";
+
+export { JournalSourceSchema, PublicRelationAttitudeSchema };
+export type { JournalSource, PublicRelationAttitude };
 
 /**
  * Campaign data model.
@@ -200,6 +209,7 @@ export const NpcJournalKnowledgeSchema = z.object({
   sceneId: DomainIdSchema.nullable().default(null),
   at: isoTimestamp,
   turnId: z.string().max(64).nullable().default(null),
+  source: JournalSourceSchema.default("dm"),
 });
 
 export type NpcJournalKnowledge = z.infer<typeof NpcJournalKnowledgeSchema>;
@@ -210,10 +220,11 @@ export const NpcPublicRelationSchema = z.object({
   /** Publicly known relationship label, e.g. "Bruder", "misstraut". */
   label: z.string().min(1).max(200),
   /** Optional public disposition/valence. */
-  attitude: z.enum(["friendly", "neutral", "hostile", "suspicious", "unknown"]).default("unknown"),
+  attitude: PublicRelationAttitudeSchema.default("unknown"),
   sceneId: DomainIdSchema.nullable().default(null),
   at: isoTimestamp,
   turnId: z.string().max(64).nullable().default(null),
+  source: JournalSourceSchema.default("dm"),
 });
 
 export type NpcPublicRelation = z.infer<typeof NpcPublicRelationSchema>;
@@ -234,6 +245,8 @@ export const NpcProfileSchema = z.object({
   lastSeen: EncounterSchema.nullable().default(null),
   knowledge: z.array(NpcJournalKnowledgeSchema).max(50).default([]),
   questIds: z.array(DomainIdSchema).max(50).default([]),
+  /** Provenance per linked quest id; unlisted ids default to "dm". */
+  questSources: z.record(DomainIdSchema, JournalSourceSchema).default({}),
   /** Publicly known relations to other known/stub NPCs. */
   relations: z.array(NpcPublicRelationSchema).max(50).default([]),
 });

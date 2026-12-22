@@ -1,6 +1,6 @@
 import { readFile } from "node:fs/promises";
 
-import type { NpcProfile, PcSheet, Quest } from "@virtual-dm/shared";
+import type { KnownNpc, NpcProfile, PcSheet, Quest } from "@virtual-dm/shared";
 import { describe, expect, it } from "vitest";
 
 import { parseAdventure, resolvePcReferences } from "../adventure/parser";
@@ -10,6 +10,8 @@ import {
   buildTurnBriefing,
   collectSceneFacts,
   selectRelevantHistory,
+  selectRelevantOocNpcs,
+  type TurnHistoryEntry,
 } from "./context";
 
 const FIXTURE = new URL("../adventure/fixtures/taverne.md", import.meta.url);
@@ -92,8 +94,9 @@ describe("buildTurnBriefing", () => {
         aliases: ["der Zwerg am Wandtisch"],
         firstSeen: { sceneId: "taverne", at, turnId: "turn_1" },
         lastSeen: { sceneId: "taverne", at, turnId: "turn_1" },
-        knowledge: [{ text: "Brok bewacht die Karawane.", sceneId: "taverne", at, turnId: "turn_1" }],
+        knowledge: [{ text: "Brok bewacht die Karawane.", sceneId: "taverne", at, turnId: "turn_1", source: "dm" }],
         questIds: ["q-karawane"],
+        questSources: { "q-karawane": "dm" },
         relations: [],
       },
     ];
@@ -263,26 +266,77 @@ describe("selectRelevantHistory", () => {
 });
 
 describe("buildOocBriefing", () => {
-  it("contains only public context and the question", async () => {
-    const { adventure, scene, npcs } = await tavern();
+  it("contains only public, player-scoped context and the question", async () => {
+    const { adventure, scene } = await tavern();
+    const npc: KnownNpc = {
+      id: "brok",
+      name: "Brok",
+      img: null,
+      occupation: "Söldner",
+      appearance: "Kräftiger Zwerg",
+      aliases: [],
+      firstSeenAt: null,
+      firstSeenScene: null,
+      lastSeenAt: null,
+      lastSeenScene: null,
+      knowledge: [{ text: "Brok bewacht die Karawane.", sceneId: null, at: "2026-12-19T18:12:00Z", turnId: null, source: "dm" }],
+      quests: [],
+      relations: [],
+      playerNote: "Meine private Notiz",
+      isStub: false,
+    };
+    const fullHistory: TurnHistoryEntry[] = [
+      { kind: "action", action: "Ich frage nach Brok.", narration: "Brok wiegt den Beutel.", dialogue: [], outcome: null },
+      { kind: "action", action: "Ich schaue in den Garten.", narration: "Schnee fällt.", dialogue: [], outcome: null },
+    ];
 
     const briefing = buildOocBriefing({
       campaignTitle: adventure.meta.title,
-      scene,
-      npcs,
+      sceneName: scene.name,
+      sceneLocation: scene.location,
+      npcs: [npc],
       pc: PC_SHEET,
-      history: [],
-      question: "Wie funktioniert Vorteil?",
+      fullHistory,
+      question: "Was weiß ich über Brok?",
     });
 
     expect(briefing).toContain("# Public scene");
     expect(briefing).toContain("Taverne „Zum Grünen Drachen“");
     expect(briefing).toContain("## Brok");
     expect(briefing).toContain("Occupation: Söldner");
-    expect(briefing).toContain("Wie funktioniert Vorteil?");
+    expect(briefing).toContain("Brok bewacht die Karawane.");
+    expect(briefing).toContain("Player's own private note (only for this player): Meine private Notiz");
+    expect(briefing).toContain("Relevant public history snippets");
+    expect(briefing).toContain("Ich frage nach Brok.");
+    expect(briefing).not.toContain("Ich schaue in den Garten.");
     expect(briefing).not.toContain("Hat die Karawane verraten.");
     expect(briefing).not.toContain("DM-only secrets");
     expect(briefing).not.toContain("karawane-ziel");
     expect(briefing).not.toContain("Goal:");
+  });
+
+  it("selects only NPCs named in the question", () => {
+    const npc = (id: string, name: string, aliases: string[] = []): KnownNpc => ({
+      id,
+      name,
+      img: null,
+      occupation: "",
+      appearance: "",
+      aliases,
+      firstSeenAt: null,
+      firstSeenScene: null,
+      lastSeenAt: null,
+      lastSeenScene: null,
+      knowledge: [],
+      quests: [],
+      relations: [],
+      playerNote: "",
+      isStub: false,
+    });
+    const selected = selectRelevantOocNpcs(
+      [npc("brok", "Brok", ["der Zwerg"]), npc("mira", "Mira")],
+      "Was hat der Zwerg gesagt?",
+    );
+    expect(selected.map((entry) => entry.id)).toEqual(["brok"]);
   });
 });

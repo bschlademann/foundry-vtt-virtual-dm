@@ -7,7 +7,10 @@ import {
   type CheckDecisionChoice,
   type CheckOfferMessage,
   type KnownNpc,
+  type KnownQuestLink,
+  type PublicRelationAttitude,
   type SceneNpc,
+  type UpdateNpcJournalMessage,
 } from "@virtual-dm/shared";
 
 import type { ActorOption } from "./actor";
@@ -24,6 +27,7 @@ export interface PanelView {
   sceneTitle: string | null;
   sceneNpcs: SceneNpc[];
   knownNpcs: KnownNpc[];
+  questCatalog: KnownQuestLink[];
 }
 
 export interface PanelHandlers {
@@ -37,6 +41,7 @@ export interface PanelHandlers {
   /** Returns false when the decision could not be sent. */
   checkDecision(requestId: string, choice: CheckDecisionChoice): boolean;
   saveNpcNote?(npcId: string, note: string): void;
+  saveNpcJournal?(edit: Omit<UpdateNpcJournalMessage, "type">): void;
 }
 
 const STATE_LABELS: Record<ConnectionState, string> = {
@@ -94,6 +99,7 @@ const EMPTY_VIEW: PanelView = {
   sceneTitle: null,
   sceneNpcs: [],
   knownNpcs: [],
+  questCatalog: [],
 };
 
 const DM_OPTION: MentionOption = {
@@ -276,6 +282,52 @@ export class VirtualDmPanel extends foundry.applications.api.ApplicationV2 {
       const ta = root.querySelector<HTMLTextAreaElement>(`textarea[data-vdm-note="${CSS.escape(npcId)}"]`);
       this.#handlers.saveNpcNote?.(npcId, ta?.value ?? "");
       this.appendLog("Notiz gespeichert.");
+    });
+
+    root.querySelector<HTMLButtonElement>("[data-vdm-action='save-journal']")?.addEventListener("click", (event) => {
+      const btn = event.currentTarget as HTMLButtonElement;
+      const npcId = btn.dataset.vdmJournalId;
+      if (!npcId) return;
+      const byName = new Map<string, string>();
+      for (const npc of this.#view.knownNpcs) {
+        byName.set(npc.name.toLocaleLowerCase("de"), npc.id);
+      }
+      if (this.#view.pcLabel) {
+        byName.set(this.#view.pcLabel.toLocaleLowerCase("de"), "pc");
+      }
+      const relText = root.querySelector<HTMLTextAreaElement>(`textarea[data-vdm-rel="${CSS.escape(npcId)}"]`)?.value ?? "";
+      const relations: Array<{ targetNpcId: string; label: string; attitude: PublicRelationAttitude }> = [];
+      const unresolved: string[] = [];
+      for (const raw of relText.split("\n")) {
+        const line = raw.trim();
+        if (line.length === 0) continue;
+        const match = /^(.+?):\s*(.+)$/.exec(line);
+        if (!match) {
+          unresolved.push(line);
+          continue;
+        }
+        const targetNpcId = byName.get(match[1]?.trim().toLocaleLowerCase("de") ?? "");
+        if (!targetNpcId) {
+          unresolved.push(match[1]?.trim() ?? line);
+          continue;
+        }
+        relations.push({ targetNpcId, label: match[2]?.trim() ?? "", attitude: "unknown" });
+      }
+      if (unresolved.length > 0) {
+        this.appendLog(`Unbekannte Beziehungsziele ignoriert: ${unresolved.join(", ")}`);
+      }
+
+      const knowText = root.querySelector<HTMLTextAreaElement>(`textarea[data-vdm-know="${CSS.escape(npcId)}"]`)?.value ?? "";
+      const knowledge = knowText
+        .split("\n")
+        .map((line) => line.trim())
+        .filter((line) => line.length > 0);
+      const questIds = Array.from(
+        root.querySelectorAll<HTMLInputElement>(`input[data-vdm-quest="${CSS.escape(npcId)}"]:checked`),
+      ).map((input) => input.value);
+
+      this.#handlers.saveNpcJournal?.({ npcId, relations, knowledge, questIds });
+      this.appendLog("Journal gespeichert.");
     });
 
     root
@@ -624,14 +676,27 @@ export class VirtualDmPanel extends foundry.applications.api.ApplicationV2 {
         ? `<p>${escapeHtml(selected.appearance)}</p>`
         : `<p class="vdm-journal-empty">Noch nicht beschrieben.</p>`;
       const relations = selected.relations.length > 0
-        ? selected.relations.map((rel) => `<li>${escapeHtml(rel.label)}: <strong>${escapeHtml(rel.targetName)}</strong> <small>(${escapeHtml(rel.attitude)})</small></li>`).join("")
+        ? selected.relations.map((rel) => `<li>${escapeHtml(rel.label)}: <strong>${escapeHtml(rel.targetName)}</strong> ${sourceBadge(rel.source)} <small>(${escapeHtml(rel.attitude)})</small></li>`).join("")
         : `<li class="vdm-journal-empty">Keine öffentlich bekannten Beziehungen.</li>`;
       const knowledge = selected.knowledge.length > 0
-        ? selected.knowledge.map((entry) => `<li>${escapeHtml(entry.text)}<small>${escapeHtml(formatSeen(entry.at, entry.sceneId))}</small></li>`).join("")
+        ? selected.knowledge.map((entry) => `<li>${escapeHtml(entry.text)} ${sourceBadge(entry.source)} <small>${escapeHtml(formatSeen(entry.at, entry.sceneId))}</small></li>`).join("")
         : `<li class="vdm-journal-empty">Noch nichts öffentlich bekannt.</li>`;
-      const quests = selected.quests.length > 0
-        ? selected.quests.map((quest) => `<li>${escapeHtml(quest.title)} <small>(${escapeHtml(quest.status)})</small></li>`).join("")
-        : `<li class="vdm-journal-empty">Keine verknüpften Quests.</li>`;
+      const playerRelations = selected.relations
+        .filter((rel) => rel.source === "player")
+        .map((rel) => `${rel.targetName}: ${rel.label}`)
+        .join("\n");
+      const playerKnowledge = selected.knowledge
+        .filter((entry) => entry.source === "player")
+        .map((entry) => entry.text)
+        .join("\n");
+      const linkedQuests = new Map(selected.quests.map((quest) => [quest.id, quest.source]));
+      const quests = this.#view.questCatalog.length > 0
+        ? this.#view.questCatalog.map((quest) => {
+            const source = linkedQuests.get(quest.id);
+            const locked = source !== undefined && source !== "player";
+            return `<li><label><input type="checkbox" data-vdm-quest="${escapeHtml(selected.id)}" value="${escapeHtml(quest.id)}"${source !== undefined ? " checked" : ""}${locked ? " disabled" : ""} /> ${escapeHtml(quest.title)} <small>(${escapeHtml(quest.status)})</small> ${source ? sourceBadge(source) : ""}</label></li>`;
+          }).join("")
+        : `<li class="vdm-journal-empty">Keine Quests verfügbar.</li>`;
       const stub = selected.isStub ? `<p class="vdm-journal-empty"><em>Nur erwähnt (noch nicht persönlich getroffen).</em></p>` : "";
 
       return `
@@ -647,13 +712,16 @@ export class VirtualDmPanel extends foundry.applications.api.ApplicationV2 {
           ${aliases}
           ${selected.isStub ? "" : `<p><strong>Erste Begegnung:</strong> ${escapeHtml(formatSeen(selected.firstSeenAt, selected.firstSeenScene))}</p>`}
           ${selected.isStub ? "" : `<p><strong>Zuletzt gesehen:</strong> ${escapeHtml(formatSeen(selected.lastSeenAt, selected.lastSeenScene))}</p>`}
-          <p><strong>Beziehungen (öffentlich):</strong></p>
+          <p><strong>Beziehungen (bekannt):</strong></p>
           <ul class="vdm-journal-list">${relations}</ul>
+          <textarea class="vdm-journal-edit" data-vdm-rel="${escapeHtml(selected.id)}" rows="2" placeholder="Eigene Beziehung (eine pro Zeile: Name: Beziehung)">${escapeHtml(playerRelations)}</textarea>
           <p><strong>Was ich weiß:</strong></p>
           <ul class="vdm-journal-list">${knowledge}</ul>
+          <textarea class="vdm-journal-edit" data-vdm-know="${escapeHtml(selected.id)}" rows="3" placeholder="Eigene Beobachtung (eine pro Zeile)">${escapeHtml(playerKnowledge)}</textarea>
           <p><strong>Quests:</strong></p>
           <ul class="vdm-journal-list">${quests}</ul>
-          <p><strong>Eigene Notiz:</strong></p>
+          <div class="vdm-note-actions"><button type="button" data-vdm-action="save-journal" data-vdm-journal-id="${escapeHtml(selected.id)}">Journal speichern</button></div>
+          <p><strong>Notizen:</strong></p>
           <textarea class="vdm-note" data-vdm-note="${escapeHtml(selected.id)}" rows="4" placeholder="Private Notiz (nur für dich, kein DM-Wissen)">${escapeHtml(selected.playerNote ?? "")}</textarea>
           <div class="vdm-note-actions"><button type="button" data-vdm-action="save-note" data-vdm-note-id="${escapeHtml(selected.id)}">Notiz speichern</button></div>
         </div>
@@ -788,6 +856,17 @@ export class VirtualDmPanel extends foundry.applications.api.ApplicationV2 {
       </div>
     `;
   }
+}
+
+const SOURCE_LABELS: Record<string, string> = {
+  adventure: "Abenteuer",
+  system: "System",
+  dm: "Spielleiter",
+  player: "ich",
+};
+
+function sourceBadge(source: string): string {
+  return `<small class="vdm-journal-source">[${escapeHtml(SOURCE_LABELS[source] ?? source)}]</small>`;
 }
 
 function formatSeen(at: string | null, scene: string | null): string {
