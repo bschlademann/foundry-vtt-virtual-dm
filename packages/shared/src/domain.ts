@@ -60,6 +60,8 @@ export const CampaignSchema = z.object({
   systemVersion: z.string().min(1).max(50).default("5.x"),
   foundryVersion: z.string().min(1).max(50).default("14.371"),
   currentSceneId: DomainIdSchema.nullable().default(null),
+  /** Current exploration location (§16 Stufe 1). */
+  currentLocationId: DomainIdSchema.nullable().optional(),
   beatProgress: z.array(SceneBeatProgressSchema).max(200).default([]),
   createdAt: isoTimestamp,
 });
@@ -347,6 +349,7 @@ export const SceneSchema = z.object({
   id: DomainIdSchema,
   name: z.string().min(1).max(200),
   location: z.string().max(200).default(""),
+  locationId: DomainIdSchema.nullable().optional(),
   objective: z.string().max(1000).default(""),
   mood: z.string().max(1000).default(""),
   description: z.string().max(20_000).default(""),

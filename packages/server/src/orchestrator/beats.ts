@@ -270,8 +270,11 @@ export function publicFactsForScene(scene: Scene, npcs: Npc[], facts: Fact[], ca
     if (!beatState.progress.reachedBeatIds.includes(beat.id)) continue;
     for (const factId of beat.unlockFactIds) unlocked.add(factId);
   }
+  const established = new Set(beatState.progress.establishedFactIds);
   const visible = facts.filter(
-    (fact) => !beatState.gatedFactIds.has(fact.id) && (referenced.has(fact.id) || unlocked.has(fact.id)),
+    (fact) =>
+      !beatState.gatedFactIds.has(fact.id) &&
+      (referenced.has(fact.id) || unlocked.has(fact.id) || established.has(fact.id)),
   );
   const protectedFacts = facts.filter((fact) => beatState.gatedFactIds.has(fact.id));
   return { facts: visible, protectedFacts, beatState };

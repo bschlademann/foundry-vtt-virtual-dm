@@ -100,6 +100,13 @@ const orchestrator = createOrchestrator({
     if (campaign === null) return;
     await store.saveCampaign({ ...campaign, currentSceneId: sceneId });
   },
+  listLocations: () => store.listLocations(),
+  saveLocation: (location) => store.saveLocation(location),
+  saveCurrentLocationId: async (locationId) => {
+    const campaign = await store.getCampaign();
+    if (campaign === null) return;
+    await store.saveCampaign({ ...campaign, currentLocationId: locationId });
+  },
   readHistory: () => store.readHistory(),
   saveHistory: (entries) => store.saveHistory(entries),
   logger,

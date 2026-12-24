@@ -122,6 +122,9 @@ describe("parseAdventure", () => {
         name: "Hinterzimmer",
         description: "Ein stickiger Raum mit einer verschlossenen Tür.",
         parentId: "taverne",
+        exits: [],
+        hiddenFacts: [],
+        discovered: [],
       },
     ]);
     expect(parsed.checks[0]).toMatchObject({
@@ -130,6 +133,102 @@ describe("parseAdventure", () => {
       skill: "itm",
       dc: 14,
     });
+  });
+
+  it("parses exploration exits, hidden facts and scene location references", () => {
+    const body = [
+      "# Waldweg",
+      "",
+      "```yaml",
+      "type: scene",
+      "id: waldweg-szene",
+      "locationId: waldweg",
+      "present: []",
+      "```",
+      "",
+      "## Ort: Waldweg",
+      "",
+      "```yaml",
+      "type: location",
+      "id: waldweg",
+      "searchDc: 11",
+      "exits:",
+      '  - { to: thornwald, label: "zum Dorf", dc: 12 }',
+      '  - { to: huette, requiresFactId: "f-schluessel" }',
+      "hiddenFacts:",
+      '  - { factId: "f-brief", searchDc: 15, skill: per }',
+      "```",
+      "",
+      "Ein verschneiter Pfad.",
+      "",
+      "## Ort: Thornwald",
+      "",
+      "```yaml",
+      "type: location",
+      "id: thornwald",
+      "```",
+      "",
+      "## Ort: Hütte",
+      "",
+      "```yaml",
+      "type: location",
+      "id: huette",
+      "```",
+      "",
+      "## Fakten",
+      "",
+      "```yaml",
+      "type: facts",
+      "items:",
+      '  - { id: "f-brief", text: "Ein Brief liegt unter dem Baum.", truth: true, secret: true }',
+      '  - { id: "f-schluessel", text: "Der Schlüssel wurde gefunden." }',
+      "```",
+    ].join("\n");
+
+    const parsed = parseAdventure(adventure(body, "waldweg-szene"));
+
+    expect(parsed.warnings).toEqual([]);
+    expect(parsed.scenes[0]?.locationId).toBe("waldweg");
+    expect(parsed.locations[0]).toMatchObject({
+      id: "waldweg",
+      searchDc: 11,
+      exits: [
+        { to: "thornwald", label: "zum Dorf", dc: 12 },
+        { to: "huette", requiresFactId: "f-schluessel" },
+      ],
+      hiddenFacts: [{ factId: "f-brief", searchDc: 15, skill: "per" }],
+      discovered: [],
+    });
+  });
+
+  it("warns on invalid exploration references", () => {
+    const body = [
+      ...tavernSceneYaml(),
+      "",
+      "## Ort: Waldweg",
+      "",
+      "```yaml",
+      "type: location",
+      "id: waldweg",
+      "parentId: unbekannt",
+      "exits:",
+      "  - { to: nirgendwo }",
+      '  - { to: waldweg, requiresFactId: "f-fehlt" }',
+      "hiddenFacts:",
+      '  - { factId: "f-fehlt", searchDc: 15 }',
+      "```",
+    ].join("\n");
+
+    const parsed = parseAdventure(adventure(body));
+
+    expect(parsed.warnings.map((warning) => warning.message)).toEqual(
+      expect.arrayContaining([
+        'Location "waldweg" references unknown parent "unbekannt".',
+        'Location "waldweg" has an exit to unknown location "nirgendwo".',
+        'Location "waldweg" exit requires unknown fact "f-fehlt".',
+        'Location "waldweg" hides unknown fact "f-fehlt".',
+      ]),
+    );
   });
 
   it("parses explicitly public starting relations", () => {

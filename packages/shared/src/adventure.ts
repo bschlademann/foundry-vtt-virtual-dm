@@ -82,6 +82,8 @@ export const AdventureSceneYamlSchema = z.object({
   location: z.string().max(200).optional(),
   objective: z.string().max(1000).default(""),
   mood: z.string().max(1000).default(""),
+  /** Starting location for this scene (references `type: location` id). */
+  locationId: DomainIdSchema.nullable().optional(),
   present: z.array(DomainIdSchema).max(100).default([]),
   secrets: z.array(z.string().min(1).max(2000)).max(100).default([]),
   beats: z.array(AdventureBeatSchema).max(20).default([]),
@@ -112,15 +114,38 @@ export const AdventureFactsYamlSchema = z.object({
 
 export type AdventureFactsYaml = z.infer<typeof AdventureFactsYamlSchema>;
 
+export const AdventureLocationExitSchema = z.object({
+  to: DomainIdSchema,
+  label: z.string().min(1).max(200).optional(),
+  /** Exit is only available once this fact is publicly established. */
+  requiresFactId: DomainIdSchema.optional(),
+  /** Skill check DC to find/reach the exit; defaults to the location's searchDc. */
+  dc: z.number().int().min(5).max(30).optional(),
+});
+
+export type AdventureLocationExit = z.infer<typeof AdventureLocationExitSchema>;
+
+export const AdventureLocationHiddenFactSchema = z.object({
+  factId: DomainIdSchema,
+  searchDc: z.number().int().min(5).max(30),
+  skill: z.enum(SKILL_KEYS).default("per"),
+});
+
+export type AdventureLocationHiddenFact = z.infer<typeof AdventureLocationHiddenFactSchema>;
+
 export const AdventureLocationYamlSchema = z.object({
   type: z.literal("location"),
   id: DomainIdSchema,
   name: z.string().min(1).max(200).optional(),
   description: z.string().max(20_000).optional(),
   parentId: DomainIdSchema.nullable().optional(),
+  exits: z.array(AdventureLocationExitSchema).max(30).default([]),
+  hiddenFacts: z.array(AdventureLocationHiddenFactSchema).max(30).default([]),
+  searchDc: z.number().int().min(5).max(30).optional(),
 });
 
 export type AdventureLocationYaml = z.infer<typeof AdventureLocationYamlSchema>;
+export type AdventureLocationYamlInput = z.input<typeof AdventureLocationYamlSchema>;
 
 /**
  * Public starting relationships authored explicitly in adventure.md.
@@ -153,6 +178,11 @@ export const AdventureLocationSchema = z.object({
   name: z.string().min(1).max(200),
   description: z.string().max(20_000).default(""),
   parentId: DomainIdSchema.nullable().default(null),
+  exits: z.array(AdventureLocationExitSchema).max(30).default([]),
+  hiddenFacts: z.array(AdventureLocationHiddenFactSchema).max(30).default([]),
+  searchDc: z.number().int().min(5).max(30).optional(),
+  /** Fact ids already discovered by successful searches at this location. */
+  discovered: z.array(DomainIdSchema).max(50).default([]),
 });
 
 export type AdventureLocation = z.infer<typeof AdventureLocationSchema>;

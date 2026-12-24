@@ -3,6 +3,9 @@ import { randomUUID } from "node:crypto";
 import {
   parseComposerInput,
   resolveComposerTargets,
+  SKILL_LABELS_DE,
+  type AdventureLocation,
+  type Campaign,
   type CheckDecisionMessage,
   type ChatDelivery,
   type Fact,
@@ -39,8 +42,15 @@ import {
   buildOocBriefing,
   selectRelevantOocNpcs,
   buildTurnBriefing,
+  type ExplorationBriefing,
   type TurnHistoryEntry,
 } from "./context";
+import {
+  applyExplorationSuccess,
+  availableExits,
+  detectExplorationIntent,
+  type ExplorationIntent,
+} from "./exploration";
 import {
   advanceBeatProgressAfterTurn,
   containsProtectedText,
@@ -104,9 +114,13 @@ export interface OrchestratorOptions {
   listQuests?(): Promise<Quest[]>;
   saveQuest?(quest: Quest): Promise<unknown>;
   /** Persist/load campaign meta (current scene / beat progress). */
-  getCampaign?(): Promise<import("@virtual-dm/shared").Campaign | null>;
-  saveCampaign?(campaign: import("@virtual-dm/shared").Campaign): Promise<unknown>;
+  getCampaign?(): Promise<Campaign | null>;
+  saveCampaign?(campaign: Campaign): Promise<unknown>;
   saveCurrentSceneId?(sceneId: string): Promise<unknown>;
+  /** Exploration location state (§16 Stufe 1). */
+  listLocations?(): Promise<AdventureLocation[]>;
+  saveLocation?(location: AdventureLocation): Promise<unknown>;
+  saveCurrentLocationId?(locationId: string | null): Promise<unknown>;
   /** Persist/load compact public turn history (ring buffer). */
   readHistory?(): Promise<unknown>;
   saveHistory?(entries: unknown[]): Promise<unknown>;
@@ -154,6 +168,8 @@ interface PendingCheckOffer {
   check: AcceptedCheck;
   historyEntry: TurnHistoryEntry;
   sceneId: string;
+  /** Server-owned exploration intent, resolved from the location graph. */
+  exploration?: ExplorationIntent;
 }
 
 /**
@@ -176,6 +192,7 @@ export function createOrchestrator(options: OrchestratorOptions): Orchestrator {
   let loadPromise: Promise<void> | null = null;
   let history: TurnHistoryEntry[] = [];
   let historyPcId: string | null = null;
+  let locations: AdventureLocation[] = [];
 
   const running = new Set<Promise<void>>();
   const busy = new Set<string>();
@@ -251,6 +268,72 @@ export function createOrchestrator(options: OrchestratorOptions): Orchestrator {
       }) ?? Promise.resolve([]),
     ]);
     return { profiles, quests };
+  };
+
+  /** Resolve the active location from campaign state, falling back to the scene. */
+  const resolveLocation = (
+    scene: Scene,
+    campaign: Campaign | null,
+  ): AdventureLocation | null => {
+    for (const id of [campaign?.currentLocationId, scene.locationId]) {
+      const match = locations.find((candidate) => candidate.id === id);
+      if (match !== undefined) return match;
+    }
+    return null;
+  };
+
+  /** Public facts established so far (beat progress + exploration discoveries). */
+  const establishedFactIds = (campaign: Campaign | null): Set<string> => {
+    const ids = new Set<string>();
+    for (const progress of campaign?.beatProgress ?? []) {
+      for (const id of progress.establishedFactIds) ids.add(id);
+    }
+    for (const location of locations) {
+      for (const id of location.discovered) ids.add(id);
+    }
+    return ids;
+  };
+
+  const buildExplorationBriefing = (
+    adventure: ParsedAdventure,
+    location: AdventureLocation | null,
+    established: ReadonlySet<string>,
+    gated: ReadonlySet<string>,
+    extras: { arrivedAt?: string | null; revealedFacts?: string[] } = {},
+  ): ExplorationBriefing | null => {
+    if (location === null) return null;
+    const nameById = new Map(locations.map((candidate) => [candidate.id, candidate.name]));
+    return {
+      location,
+      exits: availableExits(location, established).map((exit) => {
+        const name = nameById.get(exit.to) ?? exit.to;
+        return exit.label === undefined ? { name } : { name, label: exit.label };
+      }),
+      discoveredFacts: location.discovered
+        .filter((id) => !gated.has(id))
+        .map((id) => adventure.facts.find((fact) => fact.id === id)?.text)
+        .filter((text): text is string => text !== undefined),
+      arrivedAt: extras.arrivedAt ?? null,
+      revealedFacts: extras.revealedFacts ?? [],
+    };
+  };
+
+  const persistLocations = async (changed: readonly AdventureLocation[]): Promise<void> => {
+    for (const location of changed) {
+      try {
+        await options.saveLocation?.(location);
+      } catch (error) {
+        logger.warn(`Could not persist location "${location.id}"`, error);
+      }
+    }
+  };
+
+  const persistCurrentLocationId = async (locationId: string | null): Promise<void> => {
+    try {
+      await options.saveCurrentLocationId?.(locationId);
+    } catch (error) {
+      logger.warn(`Could not persist current location "${locationId}"`, error);
+    }
   };
 
   const persistNpcs = async (npcs: Npc[]): Promise<void> => {
@@ -552,7 +635,14 @@ export function createOrchestrator(options: OrchestratorOptions): Orchestrator {
     } catch (error) {
       logger.warn(`Could not persist current scene "${nextScene.id}"`, error);
     }
-    await appendLog({ type: "sceneTransition", clientId, fromSceneId: endedSceneId, toSceneId: nextScene.id });
+    await persistCurrentLocationId(nextScene.locationId ?? null);
+    await appendLog({
+      type: "sceneTransition",
+      clientId,
+      fromSceneId: endedSceneId,
+      toSceneId: nextScene.id,
+      locationId: nextScene.locationId ?? null,
+    });
     notice(`Szene beendet. Nächste Szene: ${nextScene.name}.`, clientId);
     await sendSceneState();
   };
@@ -625,6 +715,15 @@ export function createOrchestrator(options: OrchestratorOptions): Orchestrator {
         logger.warn("Could not load campaign scene state; falling back to start scene", error);
       }
 
+      try {
+        const storedLocations = (await options.listLocations?.()) ?? [];
+        const byId = new Map(storedLocations.map((location) => [location.id, location]));
+        locations = merged.locations.map((location) => byId.get(location.id) ?? location);
+      } catch (error) {
+        logger.warn("Could not load persisted locations; using adventure.md defaults", error);
+        locations = merged.locations;
+      }
+
       state = { status: "ready", adventure: merged, sceneId };
       history = await loadHistory();
       historyPcId = null;
@@ -690,11 +789,12 @@ export function createOrchestrator(options: OrchestratorOptions): Orchestrator {
     check: AcceptedCheck,
     historyEntry: TurnHistoryEntry,
     sceneId: string,
+    exploration?: ExplorationIntent,
   ): void => {
     cancelOffers(clientId, "Das vorherige Check-Angebot wurde verworfen.");
 
     const requestId = `offer_${randomUUID()}`;
-    offers.set(requestId, { requestId, clientId, check, historyEntry, sceneId });
+    offers.set(requestId, { requestId, clientId, check, historyEntry, sceneId, exploration });
 
     const delivered = transport.sendTo(clientId, {
       type: "checkOffer",
@@ -778,6 +878,25 @@ export function createOrchestrator(options: OrchestratorOptions): Orchestrator {
     const actionText = opening ? null : (intent?.text ?? null);
     const campaign = (await options.getCampaign?.()) ?? null;
     const { facts, beatState } = publicFactsForScene(scene, npcs, adventure.facts, campaign);
+    const established = establishedFactIds(campaign);
+    const currentLocation = resolveLocation(scene, campaign);
+    const explorationIntent =
+      !opening && speech === null && actionText !== null
+        ? detectExplorationIntent(
+            actionText,
+            locations,
+            currentLocation?.id,
+            established,
+            beatState.gatedFactIds,
+            npcs.map((npc) => npc.name),
+          )
+        : null;
+    const explorationBriefing = buildExplorationBriefing(
+      adventure,
+      currentLocation,
+      established,
+      beatState.gatedFactIds,
+    );
     const stallNpc = beatState.stall?.npcId ? npcs.find((npc) => npc.id === beatState.stall?.npcId)?.name ?? beatState.stall.npcId : null;
     const turnId = `turn_${randomUUID()}`;
 
@@ -801,6 +920,7 @@ export function createOrchestrator(options: OrchestratorOptions): Orchestrator {
       activeBeat: beatState.activeBeat,
       stall: beatState.stall ? { ...beatState.stall, npcName: stallNpc } : null,
       gatedFactIds: [...beatState.gatedFactIds],
+      exploration: explorationBriefing,
     });
 
     if (opening) {
@@ -845,6 +965,19 @@ export function createOrchestrator(options: OrchestratorOptions): Orchestrator {
     }
     for (const warning of accepted.warnings) {
       logger.warn(warning);
+    }
+    if (explorationIntent !== null) {
+      // Exploration checks are server-owned: authored skill/DC/reason, default roll mode.
+      accepted.check = {
+        kind: "skill",
+        skill: explorationIntent.skill,
+        ability: null,
+        dc: explorationIntent.dc,
+        reason: explorationIntent.reason,
+        label: SKILL_LABELS_DE[explorationIntent.skill],
+        mode: "normal",
+      };
+      accepted.influence = null;
     }
     if (accepted.influence !== null && accepted.influence.feasibility !== "hesitant") {
       const verb = accepted.influence.feasibility === "willing" ? "geht darauf ein" : "weist das zurück";
@@ -974,7 +1107,7 @@ export function createOrchestrator(options: OrchestratorOptions): Orchestrator {
     await sendKnownNpcs();
 
     if (accepted.check !== null) {
-      offerCheck(clientId, accepted.check, historyEntry, scene.id);
+      offerCheck(clientId, accepted.check, historyEntry, scene.id, explorationIntent ?? undefined);
     } else if (generation.turn.scene?.ended === true) {
       await advanceScene(clientId, loaded, scene.id);
     }
@@ -994,6 +1127,7 @@ export function createOrchestrator(options: OrchestratorOptions): Orchestrator {
       narration: accepted.narration,
       dialogue: accepted.dialogue.map((line) => ({ npcId: line.npc.id, text: line.text })),
       check: accepted.check,
+      exploration: explorationIntent,
       outcome: null,
       usage: generation.completion.usage,
     });
@@ -1096,6 +1230,63 @@ export function createOrchestrator(options: OrchestratorOptions): Orchestrator {
     const npcs = presentNpcs(scene, adventure);
     const campaign = (await options.getCampaign?.()) ?? null;
     const { facts, beatState } = publicFactsForScene(scene, npcs, adventure.facts, campaign);
+    const established = establishedFactIds(campaign);
+    let currentLocation = resolveLocation(scene, campaign);
+    let arrivedAt: string | null = null;
+    let revealedFacts: Fact[] = [];
+
+    if (offer.exploration !== undefined && outcome.success) {
+      const explorationOutcome = applyExplorationSuccess(
+        offer.exploration,
+        locations,
+        adventure.facts,
+        {
+          establishedFactIds: established,
+          gatedFactIds: beatState.gatedFactIds,
+        },
+      );
+      const changed = explorationOutcome.changedLocationIds
+        .map((id) => locations.find((candidate) => candidate.id === id))
+        .filter((location): location is AdventureLocation => location !== undefined);
+      await persistLocations(changed);
+
+      if (explorationOutcome.movedTo !== null) {
+        arrivedAt =
+          locations.find((candidate) => candidate.id === explorationOutcome.movedTo)?.name ??
+          explorationOutcome.movedTo;
+        currentLocation =
+          locations.find((candidate) => candidate.id === explorationOutcome.movedTo) ?? null;
+        await persistCurrentLocationId(explorationOutcome.movedTo);
+        await appendLog({
+          type: "explorationMove",
+          clientId,
+          requestId: offer.requestId,
+          sceneId: scene.id,
+          toLocationId: explorationOutcome.movedTo,
+        });
+      }
+
+      revealedFacts = explorationOutcome.revealedFacts;
+      for (const fact of revealedFacts) established.add(fact.id);
+      if (revealedFacts.length > 0) {
+        await appendLog({
+          type: "explorationDiscovery",
+          clientId,
+          requestId: offer.requestId,
+          sceneId: scene.id,
+          locationId: offer.exploration.locationId,
+          factIds: explorationOutcome.discoveredFactIds,
+        });
+      }
+    }
+
+    const explorationBriefing = buildExplorationBriefing(
+      adventure,
+      currentLocation,
+      established,
+      beatState.gatedFactIds,
+      { arrivedAt, revealedFacts: revealedFacts.map((fact) => fact.text) },
+    );
     const stallNpc = beatState.stall?.npcId ? npcs.find((npc) => npc.id === beatState.stall?.npcId)?.name ?? beatState.stall.npcId : null;
 
     const briefing = buildAftermathBriefing({
@@ -1122,6 +1313,7 @@ export function createOrchestrator(options: OrchestratorOptions): Orchestrator {
       activeBeat: beatState.activeBeat,
       stall: beatState.stall ? { ...beatState.stall, npcName: stallNpc } : null,
       gatedFactIds: [...beatState.gatedFactIds],
+      exploration: explorationBriefing,
     });
 
     let generation;
@@ -1178,6 +1370,50 @@ export function createOrchestrator(options: OrchestratorOptions): Orchestrator {
     };
     history = [...history, aftermathEntry].slice(-HISTORY_WINDOW);
     await persistHistory();
+
+    const publicText = [accepted.narration, ...accepted.dialogue.map((line) => line.text)].join(" ");
+    const publicFactIds = new Set<string>([
+      ...beatState.progress.establishedFactIds,
+      ...publicFactIdsFromText(adventure.facts, publicText),
+      ...revealedFacts.map((fact) => fact.id),
+    ]);
+    try {
+      const campaignNow = (await options.getCampaign?.()) ?? null;
+      if (campaignNow) {
+        const existing = campaignNow.beatProgress.find((entry) => entry.sceneId === scene.id);
+        const nextEstablished = new Set(
+          existing?.establishedFactIds ?? beatState.progress.establishedFactIds,
+        );
+        for (const id of publicFactIds) nextEstablished.add(id);
+        const after = evaluateSceneBeats(scene, npcs, campaignNow, {
+          playerAction: offer.exploration !== undefined ? offer.historyEntry.action : null,
+          publicText,
+          establishedFactIds: nextEstablished,
+        });
+        const beforeIds = new Set(beatState.progress.reachedBeatIds);
+        const hadNewRequiredProgress = after.statuses.some(
+          (beat) => beat.required && beat.reached && !beforeIds.has(beat.id),
+        );
+        const nextProgress = advanceBeatProgressAfterTurn(after.progress, hadNewRequiredProgress);
+        await options.saveCampaign?.(mergeBeatProgress(campaignNow, nextProgress));
+        publicFactIds.clear();
+        for (const id of nextProgress.establishedFactIds) publicFactIds.add(id);
+      }
+    } catch (error) {
+      logger.warn("Could not persist aftermath beat progress", error);
+    }
+
+    const completedQuestIds = completeQuestsFromKnownFacts(journalQuests, npcs, publicFactIds);
+    if (completedQuestIds.length > 0) {
+      await persistJournal(journalProfiles, [], journalQuests, completedQuestIds);
+      await appendLog({
+        type: "questsCompleted",
+        clientId,
+        sceneId: scene.id,
+        questIds: completedQuestIds,
+      });
+    }
+
     await sendKnownNpcs();
 
     await appendLog({

@@ -1,6 +1,13 @@
 import { readFile } from "node:fs/promises";
 
-import type { ChatDelivery, PcSheet, PlayerNotesFile, ServerMessage } from "@virtual-dm/shared";
+import type {
+  AdventureLocation,
+  Campaign,
+  ChatDelivery,
+  PcSheet,
+  PlayerNotesFile,
+  ServerMessage,
+} from "@virtual-dm/shared";
 import { describe, expect, it } from "vitest";
 
 import type { ImportedPc, RollOutcome, RollRequest } from "../bridge";
@@ -89,12 +96,17 @@ function buildOrchestrator(options: {
   history?: unknown;
   clientIds?: string[];
   noteOwnerForClient?: (clientId: string) => string;
+  campaign?: Campaign | null;
+  locations?: AdventureLocation[];
+  rollOutcome?: (request: RollRequest) => RollOutcome | null;
 }) {
   const adapter = createMockAdapter({ responses: options.responses });
   const { transport, recorded } = createTransport(options.clientIds);
   const rolls = options.rolls ?? [];
   const logs: Record<string, unknown>[] = [];
   const savedHistory: unknown[][] = [];
+  let campaign: Campaign | null = options.campaign === undefined ? null : options.campaign;
+  let locations: AdventureLocation[] = options.locations ?? [];
 
   const profiles: import("@virtual-dm/shared").NpcProfile[] = [];
   const savedProfiles: import("@virtual-dm/shared").NpcProfile[] = [];
@@ -106,7 +118,7 @@ function buildOrchestrator(options: {
     getPc: () => (options.pc === undefined ? IMPORTED_PC : options.pc),
     requestRoll: (clientId, request) => {
       rolls.push(request);
-      const outcome: RollOutcome = {
+      const outcome: RollOutcome = options.rollOutcome?.(request) ?? {
         requestId: "chk_test",
         dc: request.dc,
         label: request.skill ?? request.ability ?? "Check",
@@ -149,10 +161,41 @@ function buildOrchestrator(options: {
       return Promise.resolve();
     },
     noteOwnerForClient: options.noteOwnerForClient,
+    getCampaign: () => Promise.resolve(campaign),
+    saveCampaign: (next) => {
+      campaign = next;
+      return Promise.resolve();
+    },
+    saveCurrentSceneId: async (sceneId) => {
+      if (campaign !== null) campaign = { ...campaign, currentSceneId: sceneId };
+    },
+    listLocations: () => Promise.resolve(locations.map((location) => ({ ...location }))),
+    saveLocation: (location) => {
+      const index = locations.findIndex((candidate) => candidate.id === location.id);
+      const copy = { ...location, discovered: [...location.discovered] };
+      if (index >= 0) locations[index] = copy;
+      else locations.push(copy);
+      return Promise.resolve();
+    },
+    saveCurrentLocationId: async (locationId) => {
+      if (campaign !== null) campaign = { ...campaign, currentLocationId: locationId };
+    },
     logger: silentLogger,
   });
 
-  return { orchestrator, adapter, recorded, rolls, logs, savedHistory, profiles, savedProfiles, savedPlayerNotes };
+  return {
+    orchestrator,
+    adapter,
+    recorded,
+    rolls,
+    logs,
+    savedHistory,
+    profiles,
+    savedProfiles,
+    savedPlayerNotes,
+    getCampaign: () => campaign,
+    locations,
+  };
 }
 
 describe("createOrchestrator", () => {
@@ -1013,6 +1056,196 @@ describe("player journal edits", () => {
       expect.objectContaining({ targetNpcId: "pc-ActorAelin00001", label: "dein Großvater", source: "adventure" }),
     ]);
     expect(JSON.stringify(published)).not.toContain("NIEMALS VERÖFFENTLICHEN");
+  });
+});
+
+const EXPLORATION_ADVENTURE = [
+  "---",
+  "format: virtual-dm-adventure",
+  "version: 1",
+  'title: "Waldweg nach Thornwald"',
+  "system: dnd5e",
+  "language: de",
+  "start: waldweg-szene",
+  "---",
+  "",
+  "# Waldweg nach Thornwald",
+  "",
+  "```yaml",
+  "type: scene",
+  "id: waldweg-szene",
+  "name: Waldweg nach Thornwald",
+  "location: Waldweg",
+  "locationId: waldweg",
+  "present: []",
+  "beats:",
+  "  - { id: waldweg-start, summary: Der Waldweg beginnt, required: true, trigger: { type: scene_entered } }",
+  "```",
+  "",
+  "## Ort: Waldweg",
+  "",
+  "```yaml",
+  "type: location",
+  "id: waldweg",
+  "exits:",
+  '  - { to: thornwald, label: "zum Dorf Thornwald", dc: 12 }',
+  "hiddenFacts:",
+  '  - { factId: "f-brief", searchDc: 15, skill: per }',
+  "```",
+  "",
+  "Ein verschneiter Pfad zwischen Kiefern.",
+  "",
+  "## Ort: Thornwald",
+  "",
+  "```yaml",
+  "type: location",
+  "id: thornwald",
+  "```",
+  "",
+  "Ein Dorf im Schnee.",
+  "",
+  "## Fakten",
+  "",
+  "```yaml",
+  "type: facts",
+  "items:",
+  '  - { id: "f-brief", text: "Unter dem umgestürzten Baum liegt ein verschlüsselter Brief.", secret: true }',
+  "```",
+].join("\n");
+
+const CAMPAIGN: Campaign = {
+  schemaVersion: 1,
+  id: "campaign-test",
+  name: "Waldweg",
+  system: "dnd5e",
+  systemVersion: "5.x",
+  foundryVersion: "14.371",
+  currentSceneId: "waldweg-szene",
+  currentLocationId: "waldweg",
+  beatProgress: [],
+  createdAt: "2026-12-01T00:00:00.000Z",
+};
+
+function explorationOffer(recorded: Recorded[]): string {
+  const offer = recorded.find((entry) => entry.message.type === "checkOffer")?.message;
+  return offer?.type === "checkOffer" ? offer.requestId : "";
+}
+
+describe("Exploration Light (§16 Stufe 1)", () => {
+  it("offers the authored search DC, hides the hidden fact until success and establishes it afterwards", async () => {
+    const { orchestrator, adapter, recorded, rolls, locations, logs, getCampaign } = buildOrchestrator({
+      responses: [
+        { narration: "Du kniest dich im Schnee nieder und tastest zwischen den Wurzeln." },
+        { narration: "Du findest einen verschlüsselten Brief unter dem umgestürzten Baum." },
+      ],
+      adventure: EXPLORATION_ADVENTURE,
+      campaign: CAMPAIGN,
+    });
+    await orchestrator.load();
+    orchestrator.handleAction("cli_1", "Ich durchsuche den Waldweg nach Hinweisen.");
+    await orchestrator.idle();
+
+    // The setup prompt contains the current location but never the hidden fact text or DC.
+    const setupPrompt = adapter.calls[0]?.messages[0]?.content ?? "";
+    expect(setupPrompt).toContain("# Current location");
+    expect(setupPrompt).toContain("Name: Waldweg");
+    expect(setupPrompt).toContain("Available exits: zum Dorf Thornwald (Thornwald)");
+    expect(setupPrompt).not.toContain("verschlüsselter Brief");
+    expect(setupPrompt).not.toContain("SG 15");
+
+    const offer = recorded.find((entry) => entry.message.type === "checkOffer")?.message;
+    expect(offer).toMatchObject({
+      type: "checkOffer",
+      kind: "skill",
+      skill: "per",
+      dc: 15,
+      mode: "normal",
+    });
+    if (offer?.type === "checkOffer") {
+      expect(offer.reason).not.toContain("Brief");
+    }
+    expect(rolls).toEqual([]);
+    expect(chatMessages(recorded).some((delivery) => delivery.content.includes("verschlüsselter Brief"))).toBe(false);
+
+    orchestrator.handleCheckDecision("cli_1", {
+      type: "checkDecision",
+      requestId: explorationOffer(recorded),
+      choice: "roll",
+    });
+    await orchestrator.idle();
+
+    expect(rolls[0]).toMatchObject({ skill: "per", dc: 15 });
+    const aftermathPrompt = adapter.calls[1]?.messages[0]?.content ?? "";
+    expect(aftermathPrompt).toContain("Newly discovered (now public, narrate in-world):");
+    expect(aftermathPrompt).toContain("Unter dem umgestürzten Baum liegt ein verschlüsselter Brief.");
+    expect(locations.find((location) => location.id === "waldweg")?.discovered).toEqual(["f-brief"]);
+    expect(getCampaign()?.beatProgress[0]?.establishedFactIds).toEqual(["f-brief"]);
+    expect(logs.some((entry) => entry.type === "explorationDiscovery")).toBe(true);
+  });
+
+  it("does not reveal a hidden fact on a failed roll", async () => {
+    const { orchestrator, adapter, recorded, locations, logs, getCampaign } = buildOrchestrator({
+      responses: [
+        { narration: "Du suchst zwischen den Wurzeln." },
+        { narration: "Nur Kiefernadeln und gefrorener Boden." },
+      ],
+      adventure: EXPLORATION_ADVENTURE,
+      campaign: CAMPAIGN,
+      rollOutcome: (request) => ({
+        requestId: "chk_fail",
+        dc: request.dc,
+        label: request.skill ?? request.ability ?? "Check",
+        mode: request.mode,
+        total: 4,
+        die: 1,
+        dice: [1],
+        modifier: 3,
+        formula: "1d20 + 3",
+        messageId: "msg-fail",
+        success: false,
+      }),
+    });
+    await orchestrator.load();
+    orchestrator.handleAction("cli_1", "Ich durchsuche den Waldweg.");
+    await orchestrator.idle();
+    orchestrator.handleCheckDecision("cli_1", {
+      type: "checkDecision",
+      requestId: explorationOffer(recorded),
+      choice: "roll",
+    });
+    await orchestrator.idle();
+
+    expect(adapter.calls[1]?.messages[0]?.content).not.toContain("verschlüsselter Brief");
+    expect(locations.find((location) => location.id === "waldweg")?.discovered ?? []).toEqual([]);
+    expect(logs.some((entry) => entry.type === "explorationDiscovery")).toBe(false);
+    expect(getCampaign()?.beatProgress[0]?.establishedFactIds ?? []).toEqual([]);
+    expect(chatMessages(recorded).some((delivery) => delivery.content.includes("verschlüsselter Brief"))).toBe(false);
+  });
+
+  it("persists the destination on a successful move", async () => {
+    const { orchestrator, recorded, rolls, getCampaign, adapter } = buildOrchestrator({
+      responses: [
+        { narration: "Du folgst dem Pfad hinab ins Tal." },
+        { narration: "Vor dir liegen die ersten Häuser von Thornwald." },
+      ],
+      adventure: EXPLORATION_ADVENTURE,
+      campaign: CAMPAIGN,
+    });
+    await orchestrator.load();
+    orchestrator.handleAction("cli_1", "Ich gehe zum Dorf Thornwald.");
+    await orchestrator.idle();
+
+    expect(rolls).toEqual([]);
+    orchestrator.handleCheckDecision("cli_1", {
+      type: "checkDecision",
+      requestId: explorationOffer(recorded),
+      choice: "roll",
+    });
+    await orchestrator.idle();
+
+    expect(rolls[0]).toMatchObject({ skill: "per", dc: 12 });
+    expect(getCampaign()?.currentLocationId).toBe("thornwald");
+    expect(adapter.calls[1]?.messages[0]?.content).toContain("The PC arrived at Thornwald");
   });
 });
 

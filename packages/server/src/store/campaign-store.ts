@@ -2,6 +2,7 @@ import { appendFile, mkdir, readFile, readdir } from "node:fs/promises";
 import { join, resolve } from "node:path";
 
 import {
+  AdventureLocationSchema,
   CAMPAIGN_SCHEMA_VERSION,
   CampaignSchema,
   DomainIdSchema,
@@ -12,6 +13,7 @@ import {
   PlayerNotesFileSchema,
   QuestSchema,
   SceneSchema,
+  type AdventureLocation,
   type Campaign,
   type Fact,
   type Npc,
@@ -90,6 +92,13 @@ const QUEST_KIND: EntityKind<Quest> = {
   getId: (value) => value.id,
 };
 
+const LOCATION_KIND: EntityKind<AdventureLocation> = {
+  directory: "locations",
+  label: "location",
+  parse: (value) => AdventureLocationSchema.parse(value),
+  getId: (value) => value.id,
+};
+
 const LAYOUT_DIRECTORIES = [
   "npcs",
   "actors",
@@ -97,6 +106,7 @@ const LAYOUT_DIRECTORIES = [
   "facts",
   "profiles",
   "quests",
+  "locations",
   "log",
 ] as const;
 
@@ -140,6 +150,11 @@ export interface CampaignStore {
   getQuest(id: string): Promise<Quest | null>;
   saveQuest(quest: Quest): Promise<Quest>;
   listQuests(): Promise<Quest[]>;
+
+  /** Exploration location state (§16 Stufe 1). */
+  getLocation(id: string): Promise<AdventureLocation | null>;
+  saveLocation(location: AdventureLocation): Promise<AdventureLocation>;
+  listLocations(): Promise<AdventureLocation[]>;
 
   /** Player-private NPC notes, separated from the public NPC profile. */
   getPlayerNotes(): Promise<PlayerNotesFile>;
@@ -264,6 +279,9 @@ export function createCampaignStore(options: CampaignStoreOptions): CampaignStor
     getQuest: (id) => getEntity(QUEST_KIND, id),
     saveQuest: (quest) => saveEntity(QUEST_KIND, quest),
     listQuests: () => listEntities(QUEST_KIND),
+    getLocation: (id) => getEntity(LOCATION_KIND, id),
+    saveLocation: (location) => saveEntity(LOCATION_KIND, location),
+    listLocations: () => listEntities(LOCATION_KIND),
 
     async getPlayerNotes() {
       const raw = await readJson(playerNotesPath);

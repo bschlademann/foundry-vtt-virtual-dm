@@ -68,6 +68,7 @@ const SCENE_KEYS = new Set([
   "id",
   "name",
   "location",
+  "locationId",
   "objective",
   "mood",
   "present",
@@ -101,9 +102,20 @@ const NPC_KEYS = new Set([
 const OGAS_KEYS = new Set(["occupation", "goal", "attitude", "stake"]);
 const KNOWLEDGE_KEYS = new Set(["fact", "state", "source"]);
 const RELATIONSHIP_KEYS = new Set(["to", "affinity", "kind", "label", "notes"]);
+const LOCATION_KEYS = new Set([
+  "type",
+  "id",
+  "name",
+  "description",
+  "parentId",
+  "exits",
+  "hiddenFacts",
+  "searchDc",
+]);
+const EXIT_KEYS = new Set(["to", "label", "requiresFactId", "dc"]);
+const HIDDEN_FACT_KEYS = new Set(["factId", "searchDc", "skill"]);
 const FACTS_KEYS = new Set(["type", "items"]);
 const FACT_KEYS = new Set(["id", "text", "truth", "secret"]);
-const LOCATION_KEYS = new Set(["type", "id", "name", "description", "parentId"]);
 const CHECK_KEYS = new Set(["type", "id", "kind", "skill", "ability", "dc", "reason"]);
 const KNOWN_RELATIONS_KEYS = new Set(["type", "relations"]);
 const KNOWN_RELATION_KEYS = new Set(["from", "to", "label", "attitude", "public"]);
@@ -201,6 +213,7 @@ export function parseAdventure(markdown: string): ParsedAdventure {
         id: yaml.id,
         name: yaml.name ?? section.title,
         location: yaml.location ?? "",
+        locationId: yaml.locationId ?? null,
         objective: yaml.objective,
         mood: yaml.mood,
         description: section.prose,
@@ -306,9 +319,11 @@ export function parseAdventure(markdown: string): ParsedAdventure {
     scenes,
     npcs,
     knownRelations,
+    locations,
     sceneIds,
     npcIds,
     factIds,
+    locationIds,
     sceneLines,
     npcLines,
     warnings,
@@ -611,6 +626,16 @@ function parseLocationSection(
   locations: AdventureLocation[],
 ): void {
   warnUnknownKeys(data, LOCATION_KEYS, "location", section.line, warnings);
+  if (Array.isArray(data.exits)) {
+    data.exits.forEach((entry, index) =>
+      warnUnknownKeys(entry, EXIT_KEYS, `exits[${index}]`, section.line, warnings),
+    );
+  }
+  if (Array.isArray(data.hiddenFacts)) {
+    data.hiddenFacts.forEach((entry, index) =>
+      warnUnknownKeys(entry, HIDDEN_FACT_KEYS, `hiddenFacts[${index}]`, section.line, warnings),
+    );
+  }
 
   const result = AdventureLocationYamlSchema.safeParse(data);
   if (!result.success) {
@@ -632,6 +657,10 @@ function parseLocationSection(
     name: yaml.name ?? headingName(section.title, "Ort"),
     description: yaml.description ?? section.prose,
     parentId: yaml.parentId ?? null,
+    exits: yaml.exits,
+    hiddenFacts: yaml.hiddenFacts,
+    ...(yaml.searchDc === undefined ? {} : { searchDc: yaml.searchDc }),
+    discovered: [],
   });
 
   locations.push(location);
@@ -679,9 +708,11 @@ interface ReferenceContext {
   scenes: Scene[];
   npcs: Npc[];
   knownRelations: AdventurePublicRelation[];
+  locations: AdventureLocation[];
   sceneIds: Set<string>;
   npcIds: Set<string>;
   factIds: Set<string>;
+  locationIds: Set<string>;
   sceneLines: Map<string, number>;
   npcLines: Map<string, number>;
   warnings: AdventureWarning[];
@@ -693,9 +724,11 @@ function validateReferences(context: ReferenceContext): void {
     scenes,
     npcs,
     knownRelations,
+    locations,
     sceneIds,
     npcIds,
     factIds,
+    locationIds,
     sceneLines,
     npcLines,
     warnings,
@@ -786,6 +819,51 @@ function validateReferences(context: ReferenceContext): void {
         line: 1,
         message: `Public starting relation references unknown target NPC "${relation.to}".`,
       });
+    }
+  }
+
+  for (const scene of scenes) {
+    const line = sceneLines.get(scene.id) ?? 1;
+    if (scene.locationId != null && !locationIds.has(scene.locationId)) {
+      warnings.push({
+        line,
+        message: `Scene "${scene.id}" references unknown location "${scene.locationId}".`,
+      });
+    }
+  }
+
+  for (const location of locations) {
+    if (
+      location.parentId !== null &&
+      !locationIds.has(location.parentId) &&
+      !sceneIds.has(location.parentId)
+    ) {
+      warnings.push({
+        line: 1,
+        message: `Location "${location.id}" references unknown parent "${location.parentId}".`,
+      });
+    }
+    for (const exit of location.exits) {
+      if (!locationIds.has(exit.to)) {
+        warnings.push({
+          line: 1,
+          message: `Location "${location.id}" has an exit to unknown location "${exit.to}".`,
+        });
+      }
+      if (exit.requiresFactId !== undefined && !factIds.has(exit.requiresFactId)) {
+        warnings.push({
+          line: 1,
+          message: `Location "${location.id}" exit requires unknown fact "${exit.requiresFactId}".`,
+        });
+      }
+    }
+    for (const hidden of location.hiddenFacts) {
+      if (!factIds.has(hidden.factId)) {
+        warnings.push({
+          line: 1,
+          message: `Location "${location.id}" hides unknown fact "${hidden.factId}".`,
+        });
+      }
     }
   }
 }
