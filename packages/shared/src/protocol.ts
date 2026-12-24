@@ -8,7 +8,7 @@ import { z } from "zod";
  * module never trusts the server, so both directions are validated.
  */
 
-export const PROTOCOL_VERSION = 6 as const;
+export const PROTOCOL_VERSION = 7 as const;
 
 const versionString = z.string().min(1).max(64);
 const idString = z.string().min(1).max(128);
@@ -408,6 +408,10 @@ export const SceneStateMessageSchema = z.object({
   type: z.literal("sceneState"),
   sceneId: idString.nullable(),
   title: labelString.nullable(),
+  /** Public exploration location name for the current scene (§16 Stufe 2). */
+  locationName: labelString.nullable().optional(),
+  /** Public fact texts already discovered by this PC (no internal ids or secrets). */
+  discoveries: z.array(z.string().max(4000)).max(100).optional(),
   presentNpcs: z.array(SceneNpcSchema).max(50),
 });
 

@@ -5,6 +5,7 @@ import {
   AdventureLocationSchema,
   CAMPAIGN_SCHEMA_VERSION,
   CampaignSchema,
+  DiscoveryLedgerSchema,
   DomainIdSchema,
   FactSchema,
   NpcProfileSchema,
@@ -15,6 +16,7 @@ import {
   SceneSchema,
   type AdventureLocation,
   type Campaign,
+  type DiscoveryLedger,
   type Fact,
   type Npc,
   type NpcProfile,
@@ -99,6 +101,13 @@ const LOCATION_KIND: EntityKind<AdventureLocation> = {
   getId: (value) => value.id,
 };
 
+const DISCOVERY_KIND: EntityKind<DiscoveryLedger> = {
+  directory: "discoveries",
+  label: "discovery ledger",
+  parse: (value) => DiscoveryLedgerSchema.parse(value),
+  getId: (value) => value.pcId,
+};
+
 const LAYOUT_DIRECTORIES = [
   "npcs",
   "actors",
@@ -107,6 +116,7 @@ const LAYOUT_DIRECTORIES = [
   "profiles",
   "quests",
   "locations",
+  "discoveries",
   "log",
 ] as const;
 
@@ -155,6 +165,10 @@ export interface CampaignStore {
   getLocation(id: string): Promise<AdventureLocation | null>;
   saveLocation(location: AdventureLocation): Promise<AdventureLocation>;
   listLocations(): Promise<AdventureLocation[]>;
+
+  /** Per-PC discovery ledger and investigation clock (§16 Stufe 2). */
+  getDiscoveryLedger(pcId: string): Promise<DiscoveryLedger | null>;
+  saveDiscoveryLedger(ledger: DiscoveryLedger): Promise<DiscoveryLedger>;
 
   /** Player-private NPC notes, separated from the public NPC profile. */
   getPlayerNotes(): Promise<PlayerNotesFile>;
@@ -282,6 +296,8 @@ export function createCampaignStore(options: CampaignStoreOptions): CampaignStor
     getLocation: (id) => getEntity(LOCATION_KIND, id),
     saveLocation: (location) => saveEntity(LOCATION_KIND, location),
     listLocations: () => listEntities(LOCATION_KIND),
+    getDiscoveryLedger: (pcId) => getEntity(DISCOVERY_KIND, pcId),
+    saveDiscoveryLedger: (ledger) => saveEntity(DISCOVERY_KIND, ledger),
 
     async getPlayerNotes() {
       const raw = await readJson(playerNotesPath);

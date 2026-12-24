@@ -27,6 +27,21 @@ export interface ExplorationOutcome {
   changedLocationIds: string[];
 }
 
+/** Each failed search lowers the next search DC by 2, up to 6 (§16 Stufe 2). */
+export const CLOCK_DC_STEP = 2;
+export const CLOCK_MAX_PROGRESS = 3;
+export const CLOCK_MIN_DC = 5;
+
+/** Spoiler-safe investigation-clock progress for a location (0..3). */
+export function clockProgress(failures: number): number {
+  return Math.min(Math.max(failures, 0), CLOCK_MAX_PROGRESS);
+}
+
+/** Investigation clock turns repeated failed searches into progress, not a dead end. */
+export function clockAdjustedDc(baseDc: number, failures: number): number {
+  return Math.max(CLOCK_MIN_DC, baseDc - clockProgress(failures) * CLOCK_DC_STEP);
+}
+
 const STRONG_SEARCH_VERBS =
   /(durchsuch|durchsuche|untersuch|untersuche|umsehen|umseh|umschau|umschauen|späh|spähe|stöber|stöbere)/i;
 const WEAK_SEARCH_VERBS = /(?:^|\s)(such|suche|nachsehen|nachschauen)(?:\s|$)/i;
@@ -65,6 +80,7 @@ export function detectExplorationIntent(
   establishedFactIds: ReadonlySet<string>,
   gatedFactIds: ReadonlySet<string> = new Set(),
   presentNpcNames: readonly string[] = [],
+  failedSearches: number = 0,
 ): ExplorationIntent | null {
   if (currentLocationId == null) return null;
   const location = locations.find((candidate) => candidate.id === currentLocationId);
@@ -114,7 +130,7 @@ export function detectExplorationIntent(
       locationId: location.id,
       factId: pick.factId,
       skill: pick.skill,
-      dc: pick.searchDc,
+      dc: clockAdjustedDc(pick.searchDc, failedSearches),
       reason: `Nach Hinweisen in ${location.name} suchen`,
     };
   }

@@ -25,6 +25,8 @@ export interface PanelView {
   selectedActorId: string;
   pcLabel: string | null;
   sceneTitle: string | null;
+  sceneLocationName?: string | null;
+  sceneDiscoveries?: string[];
   sceneNpcs: SceneNpc[];
   knownNpcs: KnownNpc[];
   questCatalog: KnownQuestLink[];
@@ -97,6 +99,8 @@ const EMPTY_VIEW: PanelView = {
   selectedActorId: "",
   pcLabel: null,
   sceneTitle: null,
+  sceneLocationName: null,
+  sceneDiscoveries: [],
   sceneNpcs: [],
   knownNpcs: [],
   questCatalog: [],
@@ -754,6 +758,8 @@ export class VirtualDmPanel extends foundry.applications.api.ApplicationV2 {
       selectedActorId,
       pcLabel,
       sceneTitle,
+      sceneLocationName,
+      sceneDiscoveries,
       sceneNpcs,
       knownNpcs,
     } = this.#view;
@@ -796,12 +802,24 @@ export class VirtualDmPanel extends foundry.applications.api.ApplicationV2 {
     const sceneNpcNames = sceneNpcs
       .map((npc) => this.#nameSpan(npc.name, npc.id))
       .join(" · ");
+    const locationLabel =
+      sceneLocationName != null && sceneLocationName.length > 0
+        ? `<span class="vdm-scene-location">Ort: ${escapeHtml(sceneLocationName)}</span>`
+        : "";
+    const discoveryItems = (sceneDiscoveries ?? [])
+      .slice(0, 20)
+      .map((text) => `<li>${escapeHtml(text)}</li>`)
+      .join("");
+    const discoveriesLabel =
+      discoveryItems.length > 0
+        ? `<details class="vdm-discoveries"><summary>Entdeckt (${(sceneDiscoveries ?? []).length})</summary><ul>${discoveryItems}</ul></details>`
+        : "";
     const sceneLabel =
       sceneTitle === null
         ? `<span class="vdm-scene-title vdm-scene-title--empty">Keine Szene geladen</span>`
-        : `<span class="vdm-scene-title">${escapeHtml(sceneTitle)}</span>${
+        : `<span class="vdm-scene-title">${escapeHtml(sceneTitle)}</span>${locationLabel}${
             sceneNpcNames.length > 0 ? `<span class="vdm-scene-npcs">${sceneNpcNames}</span>` : ""
-          }`;
+          }${discoveriesLabel}`;
 
     return `
       <div class="vdm">

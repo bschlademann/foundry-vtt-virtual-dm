@@ -4,6 +4,7 @@ import type {
   AdventureLocation,
   Campaign,
   ChatDelivery,
+  DiscoveryLedger,
   PcSheet,
   PlayerNotesFile,
   ServerMessage,
@@ -98,6 +99,7 @@ function buildOrchestrator(options: {
   noteOwnerForClient?: (clientId: string) => string;
   campaign?: Campaign | null;
   locations?: AdventureLocation[];
+  ledgers?: Record<string, DiscoveryLedger>;
   rollOutcome?: (request: RollRequest) => RollOutcome | null;
 }) {
   const adapter = createMockAdapter({ responses: options.responses });
@@ -107,6 +109,7 @@ function buildOrchestrator(options: {
   const savedHistory: unknown[][] = [];
   let campaign: Campaign | null = options.campaign === undefined ? null : options.campaign;
   let locations: AdventureLocation[] = options.locations ?? [];
+  const ledgers: Record<string, DiscoveryLedger> = { ...(options.ledgers ?? {}) };
 
   const profiles: import("@virtual-dm/shared").NpcProfile[] = [];
   const savedProfiles: import("@virtual-dm/shared").NpcProfile[] = [];
@@ -180,6 +183,11 @@ function buildOrchestrator(options: {
     saveCurrentLocationId: async (locationId) => {
       if (campaign !== null) campaign = { ...campaign, currentLocationId: locationId };
     },
+    getDiscoveryLedger: (pcId) => Promise.resolve(ledgers[pcId] ?? null),
+    saveDiscoveryLedger: (ledger) => {
+      ledgers[ledger.pcId] = { ...ledger, discoveredFactIds: [...ledger.discoveredFactIds], failedSearches: { ...ledger.failedSearches } };
+      return Promise.resolve();
+    },
     logger: silentLogger,
   });
 
@@ -195,6 +203,7 @@ function buildOrchestrator(options: {
     savedPlayerNotes,
     getCampaign: () => campaign,
     locations,
+    ledgers,
   };
 }
 
@@ -1277,6 +1286,97 @@ describe("Exploration Light (§16 Stufe 1)", () => {
     expect(rolls[0]).toMatchObject({ skill: "per", dc: 12 });
     expect(getCampaign()?.currentLocationId).toBe("thornwald");
     expect(adapter.calls[1]?.messages[0]?.content).toContain("The PC arrived at Thornwald");
+  });
+
+  it("lowers the search DC after a failed roll via the investigation clock", async () => {
+    let rollCount = 0;
+    const { orchestrator, recorded, rolls, ledgers, logs } = buildOrchestrator({
+      responses: [
+        { narration: "Du suchst zwischen den Wurzeln." },
+        { narration: "Nur gefrorener Boden." },
+        { narration: "Du tastest dich noch einmal durch das Unterholz." },
+        { narration: "Diesmal entdeckst du die Hülle." },
+      ],
+      adventure: EXPLORATION_ADVENTURE,
+      campaign: CAMPAIGN,
+      rollOutcome: (request) => {
+        rollCount += 1;
+        return {
+          requestId: `chk_${rollCount}`,
+          dc: request.dc,
+          label: request.skill ?? request.ability ?? "Check",
+          mode: request.mode,
+          total: rollCount === 1 ? 4 : 20,
+          die: rollCount === 1 ? 1 : 20,
+          dice: [rollCount === 1 ? 1 : 20],
+          modifier: 0,
+          formula: "1d20",
+          messageId: `msg-${rollCount}`,
+          success: rollCount > 1,
+        };
+      },
+    });
+    await orchestrator.load();
+    orchestrator.handleAction("cli_1", "Ich durchsuche den Waldweg.");
+    await orchestrator.idle();
+    expect(recorded.find((entry) => entry.message.type === "checkOffer")?.message).toMatchObject({ dc: 15 });
+    orchestrator.handleCheckDecision("cli_1", {
+      type: "checkDecision",
+      requestId: explorationOffer(recorded),
+      choice: "roll",
+    });
+    await orchestrator.idle();
+
+    expect(ledgers["pc-ActorAelin00001"]?.failedSearches).toEqual({ waldweg: 1 });
+    expect(logs.some((entry) => entry.type === "investigationClock" && entry.progress === 1)).toBe(true);
+
+    const beforeSecond = recorded.length;
+    orchestrator.handleAction("cli_1", "Ich durchsuche den Waldweg erneut.");
+    await orchestrator.idle();
+    const secondOffer = recorded.slice(beforeSecond).find((entry) => entry.message.type === "checkOffer")?.message;
+    expect(secondOffer).toMatchObject({ dc: 13, skill: "per" });
+    expect(rolls).toHaveLength(1);
+
+    orchestrator.handleCheckDecision("cli_1", {
+      type: "checkDecision",
+      requestId: explorationOffer(recorded.slice(beforeSecond)),
+      choice: "roll",
+    });
+    await orchestrator.idle();
+
+    expect(ledgers["pc-ActorAelin00001"]?.discoveredFactIds).toEqual(["f-brief"]);
+    expect(ledgers["pc-ActorAelin00001"]?.failedSearches).toEqual({});
+  });
+
+  it("shows the location and PC discoveries only on that client's sceneState", async () => {
+    const { orchestrator, recorded } = buildOrchestrator({
+      responses: [
+        { narration: "Du kniest dich im Schnee nieder." },
+        { narration: "Du findest den verschlüsselten Brief." },
+      ],
+      adventure: EXPLORATION_ADVENTURE,
+      campaign: CAMPAIGN,
+    });
+    await orchestrator.load();
+    orchestrator.handleAction("cli_1", "Ich durchsuche den Waldweg.");
+    await orchestrator.idle();
+    orchestrator.handleCheckDecision("cli_1", {
+      type: "checkDecision",
+      requestId: explorationOffer(recorded),
+      choice: "roll",
+    });
+    await orchestrator.idle();
+
+    const states = recorded.flatMap((entry) =>
+      entry.message.type === "sceneState" ? [entry] : [],
+    );
+    const personal = states.filter((entry) => entry.clientId === "cli_1").at(-1)?.message;
+    expect(personal).toMatchObject({ type: "sceneState", locationName: "Waldweg" });
+    if (personal?.type === "sceneState") {
+      expect(personal.discoveries).toContain("Unter dem umgestürzten Baum liegt ein verschlüsselter Brief.");
+    }
+    const broadcasts = states.filter((entry) => entry.clientId === null);
+    expect(broadcasts.every((entry) => entry.message.type === "sceneState" && (entry.message.discoveries ?? []).length === 0)).toBe(true);
   });
 });
 

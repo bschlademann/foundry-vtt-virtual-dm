@@ -102,6 +102,8 @@ const orchestrator = createOrchestrator({
   },
   listLocations: () => store.listLocations(),
   saveLocation: (location) => store.saveLocation(location),
+  getDiscoveryLedger: (pcId) => store.getDiscoveryLedger(pcId),
+  saveDiscoveryLedger: (ledger) => store.saveDiscoveryLedger(ledger),
   saveCurrentLocationId: async (locationId) => {
     const campaign = await store.getCampaign();
     if (campaign === null) return;

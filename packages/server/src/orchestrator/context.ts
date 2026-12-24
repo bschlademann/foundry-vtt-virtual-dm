@@ -54,8 +54,10 @@ export interface ExplorationBriefing {
   location: AdventureLocation;
   /** Only currently available exits (labels and destination names, no DCs). */
   exits: Array<{ name: string; label?: string }>;
-  /** Facts already discovered at this location (public text). */
+  /** Facts already discovered (public text, never gated). */
   discoveredFacts: string[];
+  /** Investigation clock progress (0..3) from failed searches at this location. */
+  searchProgress?: number;
   /** Aftermath only: destination reached after a successful move. */
   arrivedAt: string | null;
   /** Aftermath only: hidden facts revealed by a successful search. */
@@ -441,8 +443,13 @@ function appendExplorationSection(lines: string[], exploration: ExplorationBrief
         .join(" · ")}`,
     );
   }
+  if ((exploration.searchProgress ?? 0) > 0) {
+    lines.push(
+      `Investigation clock: ${exploration.searchProgress}/3 prior searches at this location narrowed the search; the next search DC is lower. Do not mention this mechanic in narration.`,
+    );
+  }
   if (exploration.discoveredFacts.length > 0) {
-    lines.push("Already discovered here:");
+    lines.push("Already discovered (public):");
     for (const fact of exploration.discoveredFacts) {
       lines.push(`- ${clip(fact, 300)}`);
     }

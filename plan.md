@@ -1217,8 +1217,10 @@ angewendet; `campaign.json.currentSceneId` bleibt deshalb immer `taverne`.
 
 - `applyTurnState` um Szenenwechsel erweitern.
 - Quest abschließen, sobald der Ziel-Fakt öffentlich wurde.
-- `currentSceneId` fortschreiben und die nächste Szene laden.
+- `currentSceneId` fortschreiben und die nächste Szene laden; anschließend wird
+  die Eröffnung der nächsten Szene tatsächlich ausgeführt (nicht nur eine Notice).
 - Nutzt das bestehende `sceneState`-Nachrichtenformat; kein Protokoll-Bump.
+- **Umgesetzt** (Tests in `orchestrator.test.ts`).
 
 Warum zuerst: ohne verlässliches „fertig" lässt sich keine zweite Szene testen
 und Exploration keinen Ortswechsel auslösen.
@@ -1235,17 +1237,21 @@ Fast die gesamte vorhandene Check-Kette wird wiederverwendet:
 - Prompt: Bewegung und Suche sind Checks mit `per`/`inv`; das Modell benennt nur
   die Absicht, der Server löst sie aus dem Ortsgraphen auf.
 - Erkenntnisgewinn läuft über den bestehenden `state.knowledge[]`-Pfad.
-- Testszene: „Waldweg nach Thornwald" mit zwei Orten und einem versteckten Fakt
-  hinter SG 15 Wahrnehmung.
+- Testszene: „Waldweg nach Thornwald" (`campaigns/waldweg-nach-thornwald/adventure.md`)
+  mit zwei Orten und einem versteckten Fakt hinter SG 15 Wahrnehmung.
 - Kein neues Protokoll, kein Modul-Rebuild nötig.
+- **Umgesetzt** (`exploration.ts`, Parser-Referenzvalidierung, Tests).
 
 ### Stufe 2 – Exploration Full (größer)
 
-- Entdeckungs-Ledger pro PC statt nur NPC-Wissen.
-- Investigation Clock: Fortschritt statt Alles-oder-Nichts, damit mehrere
-  Fehlwürfe eine Szene nicht blockieren (gleiches Muster wie das Brok-Problem).
-- Reisezeit, Wetter, optionale Begegnungen; Ort im Panel sichtbar.
-- Protokoll-Bump auf 6 und Modul-Update erforderlich.
+- Entdeckungs-Ledger pro PC (`discoveries/<pcId>.json`) statt nur NPC-Wissen.
+- Investigation Clock: jeder Fehlwurf senkt den nächsten Such-DC um 2 (max. 6),
+  damit mehrere Fehlwürfe eine Szene nicht blockieren (gleiches Muster wie das
+  Brok-Problem); Fortschritt ist spoiler-sicher und wird nie im Narrativ benannt.
+- Ort im Panel sichtbar (`sceneState.locationName`, `sceneState.discoveries`);
+  per-PC-Erkenntnisse gehen nur an den jeweiligen Client, nie per Broadcast.
+- Protokoll-Bump auf **7** (`sceneState`-Felder) und Modul-Update erforderlich.
+- **Umgesetzt**; offen bleiben Reisezeit, Wetter und optionale Begegnungen.
 
 ### Stufe 3 – Kampf-Grundlage (groß, neue State-Machine)
 
@@ -1263,7 +1269,8 @@ Fast die gesamte vorhandene Check-Kette wird wiederverwendet:
   Kampfrolle/Taktik, bei **unerwarteter Gewalt außerhalb** eines etablierten
   Kampfes Schock-/Schutz-/Flucht-/Deeskalationsreaktionen.
 - Neue WS-Nachrichten `combatState`, `combatAction`, `combatDecision`,
-  `combatEnd`; `PROTOCOL_VERSION` 6; Panel mit Initiativliste und Aktionsbuttons.
+  `combatEnd`; `PROTOCOL_VERSION` 7 (bzw. 8 bei neuen Nachrichten); Panel mit
+  Initiativliste und Aktionsbuttons.
 - Erster Test: ein Waldräuber-Überfall in der neuen Szene – ein Gegner, drei
   Runden, danach Sieg oder Flucht zurück in Exploration.
 
@@ -1281,12 +1288,13 @@ Risiko, schneller Erfolg. Kampf braucht eine echte State-Machine und neue
 Protokollnachrichten und kommt deshalb danach. Nicht beides gleichzeitig
 einführen; das LLM nie würfeln oder Foundry-Dokumente direkt vom Server mutieren
 lassen; Protokoll-Versionen nur bei tatsächlich neuen Nachrichten bumpen. Der
-Protokoll-Bump 6 sollte die Angebots-Lifecycle aus §17 mitnehmen.
+Protokoll-Bump 6 hat die Angebots-Lifecycle aus §17 mitgenommen, 7 die
+`sceneState`-Erweiterung aus Stufe 2.
 
 ### Nächster Schritt
 
-Stufe 0 und 1 zusammen umsetzen, mit Tests für Szenenwechsel, Ortsgraph und
-Suche, danach Foundry-Abnahme. Stufe 2–4 folgen erst nach dieser Hör-/Sichtprüfung.
+Stufe 0–2 sind mit Tests umgesetzt; als Nächstes Foundry-Abnahme (Ortswechsel,
+Suche/Clock, Panel-Ort und Entdeckungen) und danach Stufe 3 (Kampf-Grundlage).
 
 ---
 
@@ -1354,9 +1362,9 @@ Adjudikator.
 
 ### Reihenfolge
 
-Zuerst Schritt 1 + 2 ohne Protokolländerung (sofortiger Nutzen). Schritt 3 und
-die Vorteil-Korrektur gemeinsam mit dem für §16 Stufe 2/3 ohnehin nötigen
-Protokoll-Bump 6.
+Schritt 1–3 und die Vorteil-Korrektur sind mit Protokoll-Bump 6 umgesetzt;
+Protokoll 7 ergänzt `sceneState` für §16 Stufe 2, ein evtl. Protokoll 8 bleibt
+der Kampf-Grundlage (§16 Stufe 3) vorbehalten.
 
 ---
 

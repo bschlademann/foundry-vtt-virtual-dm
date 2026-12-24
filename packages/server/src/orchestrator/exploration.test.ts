@@ -5,6 +5,8 @@ import {
   applyExplorationSuccess,
   availableExits,
   availableHiddenFacts,
+  clockAdjustedDc,
+  clockProgress,
   detectExplorationIntent,
 } from "./exploration";
 
@@ -120,6 +122,27 @@ describe("Exploration Light", () => {
     });
     expect(intent?.reason).not.toContain("Brief");
     expect(intent?.reason).not.toContain("verschlüsselt");
+  });
+
+  it("lowers the search DC with failed attempts (investigation clock)", () => {
+    expect(clockProgress(0)).toBe(0);
+    expect(clockProgress(2)).toBe(2);
+    expect(clockProgress(9)).toBe(3);
+    expect(clockAdjustedDc(15, 0)).toBe(15);
+    expect(clockAdjustedDc(15, 1)).toBe(13);
+    expect(clockAdjustedDc(15, 3)).toBe(9);
+    expect(clockAdjustedDc(6, 5)).toBe(5);
+
+    const intent = detectExplorationIntent(
+      "Ich durchsuche den Waldweg.",
+      freshLocations(),
+      "waldweg",
+      new Set(),
+      new Set(),
+      [],
+      2,
+    );
+    expect(intent?.dc).toBe(11);
   });
 
   it("does not offer a search for a gated hidden fact or a social conversation", () => {

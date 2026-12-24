@@ -208,6 +208,23 @@
   white-space: nowrap;
 }
 
+.virtual-dm .vdm-scene-location {
+  font-size: 11px;
+  opacity: 0.8;
+  white-space: nowrap;
+}
+
+.virtual-dm .vdm-discoveries {
+  font-size: 11px;
+  opacity: 0.8;
+  width: 100%;
+}
+
+.virtual-dm .vdm-discoveries ul {
+  margin: 4px 0 0;
+  padding-left: 18px;
+}
+
 .virtual-dm .vdm-hint {
   font-size: 11px;
   opacity: 0.5;

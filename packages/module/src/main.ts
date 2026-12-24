@@ -33,6 +33,8 @@ let actors: ActorOption[] = [];
 let selectedActorId = "";
 let pcLabel: string | null = null;
 let sceneTitle: string | null = null;
+let sceneLocationName: string | null = null;
+let sceneDiscoveries: string[] = [];
 let sceneNpcs: SceneNpc[] = [];
 let knownNpcs: KnownNpc[] = [];
 let questCatalog: KnownQuestLink[] = [];
@@ -59,6 +61,8 @@ function refreshPanel(): void {
     selectedActorId,
     pcLabel,
     sceneTitle,
+    sceneLocationName,
+    sceneDiscoveries,
     sceneNpcs,
     knownNpcs,
     questCatalog,
@@ -332,6 +336,8 @@ function handleServerMessage(message: ServerMessage): void {
 
     case "sceneState":
       sceneTitle = message.title;
+      sceneLocationName = message.locationName ?? null;
+      sceneDiscoveries = message.discoveries ?? [];
       sceneNpcs = message.presentNpcs;
       refreshPanel();
       return;

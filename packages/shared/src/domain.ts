@@ -360,3 +360,16 @@ export const SceneSchema = z.object({
 });
 
 export type Scene = z.infer<typeof SceneSchema>;
+
+/** Per-PC exploration ledger (§16 Stufe 2): established facts and search clock. */
+export const DiscoveryLedgerSchema = z.object({
+  schemaVersion: z.literal(1),
+  pcId: DomainIdSchema,
+  /** Public fact ids this PC has discovered through exploration. */
+  discoveredFactIds: z.array(DomainIdSchema).max(500).default([]),
+  /** Failed searches per location id; drives the investigation clock. */
+  failedSearches: z.record(DomainIdSchema, z.number().int().min(0).max(100)).default({}),
+  updatedAt: z.string().default(() => new Date().toISOString()),
+});
+
+export type DiscoveryLedger = z.infer<typeof DiscoveryLedgerSchema>;

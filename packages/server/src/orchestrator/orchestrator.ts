@@ -8,6 +8,7 @@ import {
   type Campaign,
   type CheckDecisionMessage,
   type ChatDelivery,
+  type DiscoveryLedger,
   type Fact,
   type Npc,
   type NpcProfile,
@@ -48,6 +49,7 @@ import {
 import {
   applyExplorationSuccess,
   availableExits,
+  clockProgress,
   detectExplorationIntent,
   type ExplorationIntent,
 } from "./exploration";
@@ -121,6 +123,9 @@ export interface OrchestratorOptions {
   listLocations?(): Promise<AdventureLocation[]>;
   saveLocation?(location: AdventureLocation): Promise<unknown>;
   saveCurrentLocationId?(locationId: string | null): Promise<unknown>;
+  /** Per-PC discovery ledger and investigation clock (§16 Stufe 2). */
+  getDiscoveryLedger?(pcId: string): Promise<DiscoveryLedger | null>;
+  saveDiscoveryLedger?(ledger: DiscoveryLedger): Promise<unknown>;
   /** Persist/load compact public turn history (ring buffer). */
   readHistory?(): Promise<unknown>;
   saveHistory?(entries: unknown[]): Promise<unknown>;
@@ -283,8 +288,11 @@ export function createOrchestrator(options: OrchestratorOptions): Orchestrator {
     return null;
   };
 
-  /** Public facts established so far (beat progress + exploration discoveries). */
-  const establishedFactIds = (campaign: Campaign | null): Set<string> => {
+  /** Public facts established so far (beat progress + location/PC exploration discoveries). */
+  const establishedFactIds = (
+    campaign: Campaign | null,
+    ledger: DiscoveryLedger | null = null,
+  ): Set<string> => {
     const ids = new Set<string>();
     for (const progress of campaign?.beatProgress ?? []) {
       for (const id of progress.establishedFactIds) ids.add(id);
@@ -292,6 +300,7 @@ export function createOrchestrator(options: OrchestratorOptions): Orchestrator {
     for (const location of locations) {
       for (const id of location.discovered) ids.add(id);
     }
+    for (const id of ledger?.discoveredFactIds ?? []) ids.add(id);
     return ids;
   };
 
@@ -300,7 +309,11 @@ export function createOrchestrator(options: OrchestratorOptions): Orchestrator {
     location: AdventureLocation | null,
     established: ReadonlySet<string>,
     gated: ReadonlySet<string>,
-    extras: { arrivedAt?: string | null; revealedFacts?: string[] } = {},
+    extras: {
+      arrivedAt?: string | null;
+      revealedFacts?: string[];
+      failedSearches?: number;
+    } = {},
   ): ExplorationBriefing | null => {
     if (location === null) return null;
     const nameById = new Map(locations.map((candidate) => [candidate.id, candidate.name]));
@@ -310,10 +323,11 @@ export function createOrchestrator(options: OrchestratorOptions): Orchestrator {
         const name = nameById.get(exit.to) ?? exit.to;
         return exit.label === undefined ? { name } : { name, label: exit.label };
       }),
-      discoveredFacts: location.discovered
+      discoveredFacts: [...established]
         .filter((id) => !gated.has(id))
         .map((id) => adventure.facts.find((fact) => fact.id === id)?.text)
         .filter((text): text is string => text !== undefined),
+      searchProgress: clockProgress(extras.failedSearches ?? 0),
       arrivedAt: extras.arrivedAt ?? null,
       revealedFacts: extras.revealedFacts ?? [],
     };
@@ -406,7 +420,27 @@ export function createOrchestrator(options: OrchestratorOptions): Orchestrator {
     presentNpcs: [],
   });
 
-  const buildSceneState = (): SceneStateMessage => {
+  const loadDiscoveryLedger = async (pcId: string): Promise<DiscoveryLedger | null> => {
+    try {
+      return (await options.getDiscoveryLedger?.(pcId)) ?? null;
+    } catch (error) {
+      logger.warn(`Could not load discovery ledger for "${pcId}"`, error);
+      return null;
+    }
+  };
+
+  const saveDiscoveryLedger = async (ledger: DiscoveryLedger): Promise<void> => {
+    try {
+      await options.saveDiscoveryLedger?.(ledger);
+    } catch (error) {
+      logger.warn(`Could not persist discovery ledger for "${ledger.pcId}"`, error);
+    }
+  };
+
+  const buildSceneState = (
+    ledger: DiscoveryLedger | null = null,
+    campaign: Campaign | null = null,
+  ): SceneStateMessage => {
     const current = state;
     if (current.status !== "ready") {
       return emptySceneState();
@@ -426,22 +460,38 @@ export function createOrchestrator(options: OrchestratorOptions): Orchestrator {
       occupation: npc.ogas.occupation,
       img: npc.img,
     }));
+    const factTextById = new Map(adventure.facts.map((fact) => [fact.id, fact.text]));
+    const discoveredIds = new Set(ledger?.discoveredFactIds ?? []);
+    for (const location of locations) {
+      for (const id of location.discovered) discoveredIds.add(id);
+    }
+    const discoveries = [...discoveredIds]
+      .map((id) => factTextById.get(id))
+      .filter((text): text is string => text !== undefined)
+      .slice(0, 100);
+    const currentLocation = resolveLocation(scene, campaign);
     return {
       type: "sceneState",
       sceneId: scene.id,
       title: scene.name,
+      ...(currentLocation !== null ? { locationName: currentLocation.name } : {}),
+      discoveries,
       presentNpcs: npcs,
     };
   };
 
   const sendSceneState = async (clientId?: string): Promise<void> => {
-    const message = buildSceneState();
+    const pc = options.getPc();
+    const campaign = (await options.getCampaign?.()) ?? null;
     if (clientId === undefined) {
-      transport.broadcast(message);
+      // Broadcast only public state; a per-PC discovery ledger must never leak
+      // to another player's panel.
+      transport.broadcast(buildSceneState(null, campaign));
       await sendKnownNpcs();
       return;
     }
-    transport.sendTo(clientId, message);
+    const ledger = pc === null ? null : await loadDiscoveryLedger(pcDomainId(pc.foundryActorId));
+    transport.sendTo(clientId, buildSceneState(ledger, campaign));
     await sendKnownNpcs(clientId);
   };
 
@@ -881,9 +931,11 @@ export function createOrchestrator(options: OrchestratorOptions): Orchestrator {
 
     const actionText = opening ? null : (intent?.text ?? null);
     const campaign = (await options.getCampaign?.()) ?? null;
+    const ledger = await loadDiscoveryLedger(pcId);
     const { facts, beatState } = publicFactsForScene(scene, npcs, adventure.facts, campaign);
-    const established = establishedFactIds(campaign);
+    const established = establishedFactIds(campaign, ledger);
     const currentLocation = resolveLocation(scene, campaign);
+    const failedSearches = currentLocation === null ? 0 : (ledger?.failedSearches[currentLocation.id] ?? 0);
     const explorationIntent =
       !opening && speech === null && actionText !== null
         ? detectExplorationIntent(
@@ -893,6 +945,7 @@ export function createOrchestrator(options: OrchestratorOptions): Orchestrator {
             established,
             beatState.gatedFactIds,
             npcs.map((npc) => npc.name),
+            failedSearches,
           )
         : null;
     const explorationBriefing = buildExplorationBriefing(
@@ -900,6 +953,7 @@ export function createOrchestrator(options: OrchestratorOptions): Orchestrator {
       currentLocation,
       established,
       beatState.gatedFactIds,
+      { failedSearches },
     );
     const stallNpc = beatState.stall?.npcId ? npcs.find((npc) => npc.id === beatState.stall?.npcId)?.name ?? beatState.stall.npcId : null;
     const turnId = `turn_${randomUUID()}`;
@@ -1236,11 +1290,37 @@ export function createOrchestrator(options: OrchestratorOptions): Orchestrator {
 
     const npcs = presentNpcs(scene, adventure);
     const campaign = (await options.getCampaign?.()) ?? null;
+    const ledger = await loadDiscoveryLedger(pcId);
     const { facts, beatState } = publicFactsForScene(scene, npcs, adventure.facts, campaign);
-    const established = establishedFactIds(campaign);
+    const established = establishedFactIds(campaign, ledger);
     let currentLocation = resolveLocation(scene, campaign);
     let arrivedAt: string | null = null;
     let revealedFacts: Fact[] = [];
+
+    if (offer.exploration !== undefined && !outcome.success && offer.exploration.type === "search") {
+      const locationId = offer.exploration.locationId;
+      const before = ledger?.failedSearches[locationId] ?? 0;
+      const next: DiscoveryLedger = {
+        schemaVersion: 1,
+        pcId,
+        discoveredFactIds: [...(ledger?.discoveredFactIds ?? [])],
+        failedSearches: { ...(ledger?.failedSearches ?? {}), [locationId]: Math.min(100, before + 1) },
+        updatedAt: new Date().toISOString(),
+      };
+      await saveDiscoveryLedger(next);
+      if (ledger !== null) {
+        ledger.discoveredFactIds = next.discoveredFactIds;
+        ledger.failedSearches = next.failedSearches;
+      }
+      await appendLog({
+        type: "investigationClock",
+        clientId,
+        requestId: offer.requestId,
+        sceneId: scene.id,
+        locationId,
+        progress: clockProgress(next.failedSearches[locationId] ?? 0),
+      });
+    }
 
     if (offer.exploration !== undefined && outcome.success) {
       const explorationOutcome = applyExplorationSuccess(
@@ -1276,6 +1356,23 @@ export function createOrchestrator(options: OrchestratorOptions): Orchestrator {
       revealedFacts = explorationOutcome.revealedFacts;
       for (const fact of revealedFacts) established.add(fact.id);
       if (revealedFacts.length > 0) {
+        const discoveredFactIds = [...new Set([
+          ...(ledger?.discoveredFactIds ?? []),
+          ...explorationOutcome.discoveredFactIds,
+        ])];
+        const failedSearches = { ...(ledger?.failedSearches ?? {}) };
+        delete failedSearches[offer.exploration.locationId];
+        await saveDiscoveryLedger({
+          schemaVersion: 1,
+          pcId,
+          discoveredFactIds,
+          failedSearches,
+          updatedAt: new Date().toISOString(),
+        });
+        if (ledger !== null) {
+          ledger.discoveredFactIds = discoveredFactIds;
+          ledger.failedSearches = failedSearches;
+        }
         await appendLog({
           type: "explorationDiscovery",
           clientId,
@@ -1287,12 +1384,14 @@ export function createOrchestrator(options: OrchestratorOptions): Orchestrator {
       }
     }
 
+    const failedSearches =
+      currentLocation === null ? 0 : (ledger?.failedSearches[currentLocation.id] ?? 0);
     const explorationBriefing = buildExplorationBriefing(
       adventure,
       currentLocation,
       established,
       beatState.gatedFactIds,
-      { arrivedAt, revealedFacts: revealedFacts.map((fact) => fact.text) },
+      { arrivedAt, revealedFacts: revealedFacts.map((fact) => fact.text), failedSearches },
     );
     const stallNpc = beatState.stall?.npcId ? npcs.find((npc) => npc.id === beatState.stall?.npcId)?.name ?? beatState.stall.npcId : null;
 
@@ -1422,6 +1521,9 @@ export function createOrchestrator(options: OrchestratorOptions): Orchestrator {
     }
 
     await sendKnownNpcs();
+    if (offer.exploration !== undefined) {
+      await sendSceneState(clientId);
+    }
 
     await appendLog({
       type: "aftermath",
