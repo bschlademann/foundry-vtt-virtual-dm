@@ -5,7 +5,7 @@ import { describe, expect, it } from "vitest";
 
 import { parseAdventure, resolvePcReferences } from "../adventure/parser";
 import { buildCheckDelivery, formatCheckOutcome } from "../roll-format";
-import { acceptTurn, buildSpeechDelivery, buildTurnDeliveries, toChatContent } from "./turn";
+import { acceptTurn, buildSpeechDelivery, buildTurnDeliveries, isPhysicalViolence, toChatContent } from "./turn";
 
 const FIXTURE = new URL("../adventure/fixtures/taverne.md", import.meta.url);
 
@@ -188,6 +188,26 @@ describe("acceptTurn", () => {
 });
 
 describe("buildTurnDeliveries", () => {
+  it("drops social influence for a physical attack", async () => {
+    const { scene, npcs } = await tavern();
+    const turn: TurnInput = {
+      narration: "Die Faust trifft Brok am Kinn.",
+      dialogue: [],
+      influence: {
+        npcId: "brok",
+        interaction: "itm",
+        feasibility: "willing",
+        risk: "none",
+      },
+      check: { type: "skill", skill: "itm", dc: 10, reason: "Brok einschüchtern", rollMode: "normal" },
+    };
+
+    const accepted = acceptTurn(turn, scene, npcs, "pc-ActorAelin00001", "Ich schlage Brok ins Gesicht.");
+    expect(accepted.influence).toBeNull();
+    expect(accepted.check).toBeNull();
+    expect(accepted.warnings.join(" ")).toContain("Dropped influence");
+  });
+
   it("uses the DM alias for narration and the NPC actor for dialogue", async () => {
     const npc = NpcSchema.parse({
       id: "brok",
@@ -217,6 +237,16 @@ describe("buildTurnDeliveries", () => {
       speaker: { alias: "Brok", actorId: "ActorBrok0000001", img: "brok.webp" },
       content: "<p>Hör auf zu starren.</p>",
     });
+  });
+});
+
+describe("isPhysicalViolence", () => {
+  it("detects physical attacks and immediate violent threats but not social requests", () => {
+    expect(isPhysicalViolence("Ich schlage Brok mit der Faust ins Gesicht.")).toBe(true);
+    expect(isPhysicalViolence("Ich steche ihn mit dem Dolch nieder.")).toBe(true);
+    expect(isPhysicalViolence("Ich werde dich umbringen, wenn du nicht redest.")).toBe(true);
+    expect(isPhysicalViolence("Ich bitte Brok um Auskunft.")).toBe(false);
+    expect(isPhysicalViolence("Ich lehne mich über den Tisch.")).toBe(false);
   });
 });
 

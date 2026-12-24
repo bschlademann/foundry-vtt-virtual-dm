@@ -19,6 +19,17 @@ import {
 
 export const DM_ALIAS = "Spielleiter";
 
+const PHYSICAL_VIOLENCE =
+  /(schlag(e|en|t|st)?|schläg|stoß(e|en|t)?|stoss|stöß|stich(e|en|t)?|steche|erwürg|würg(e|en|t)?|angreif|greif(t|e|en)?\s+.+\s+an|überfall|überfäll|prügel|trete|tritt|fusstritt|faust|verletz|umbring|töte|tötet|erschiess|erschieß|schiess|schieß|abdrück)/i;
+const IMMEDIATE_VIOLENT_THREAT =
+  /(ich\s+(werde|würde)\s+.+\s+(umbringen|töten|schlagen|verletzen)|wenn\s+du\s+.+\s+(nicht\s+)?(schlage|töte|verletze|umbringe))/i;
+const SOCIAL_SKILLS = new Set(["per", "dec", "itm", "prf", "ani"]);
+
+/** Physical attacks and immediate violent threats are not social `influence` requests. */
+export function isPhysicalViolence(text: string): boolean {
+  return PHYSICAL_VIOLENCE.test(text) || IMMEDIATE_VIOLENT_THREAT.test(text);
+}
+
 export interface AcceptedDialogue {
   npc: Npc;
   text: string;
@@ -66,6 +77,7 @@ export function acceptTurn(
   scene: Scene,
   npcs: Npc[],
   pcId?: string,
+  playerAction?: string | null,
 ): AcceptedTurn {
   const turn = TurnSchema.parse(input);
   const warnings: string[] = [];
@@ -118,7 +130,17 @@ export function acceptTurn(
 
   let influence: AcceptedInfluence | null = null;
   const proposal = turn.influence;
-  if (proposal !== undefined && proposal !== null) {
+  if (playerAction != null && isPhysicalViolence(playerAction)) {
+    if (proposal != null) {
+      warnings.push(
+        "Dropped influence for a physical attack/violent threat; influence is social-only.",
+      );
+    }
+    if (check !== null && check.skill !== null && SOCIAL_SKILLS.has(check.skill)) {
+      warnings.push(`Dropped social ${check.skill} check for a physical attack.`);
+      check = null;
+    }
+  } else if (proposal !== undefined && proposal !== null) {
     const npc = byId.get(proposal.npcId);
     if (npc === undefined || !present.has(proposal.npcId)) {
       warnings.push(`Dropped influence request for NPC "${proposal.npcId}" who is not present.`);

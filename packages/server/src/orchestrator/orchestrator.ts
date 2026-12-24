@@ -197,6 +197,7 @@ export function createOrchestrator(options: OrchestratorOptions): Orchestrator {
   const running = new Set<Promise<void>>();
   const busy = new Set<string>();
   const offers = new Map<string, PendingCheckOffer>();
+  const pendingOpenings = new Set<string>();
 
   const notice = (text: string, clientId?: string): void => {
     if (clientId !== undefined) {
@@ -645,6 +646,9 @@ export function createOrchestrator(options: OrchestratorOptions): Orchestrator {
     });
     notice(`Szene beendet. Nächste Szene: ${nextScene.name}.`, clientId);
     await sendSceneState();
+    // Opening the next scene must actually happen (reveal/beat moment), not just
+    // a notice. Queue it after the current task releases `busy`.
+    pendingOpenings.add(clientId);
   };
 
   const load = async (): Promise<void> => {
@@ -955,7 +959,7 @@ export function createOrchestrator(options: OrchestratorOptions): Orchestrator {
     }
 
     const protectedFacts = beatState.protectedFacts;
-    const rawAccepted = acceptTurn(generation.turn, scene, npcs, pcId);
+    const rawAccepted = acceptTurn(generation.turn, scene, npcs, pcId, actionText ?? speech?.text ?? null);
     const accepted = redactProtectedTurnText(rawAccepted, protectedFacts);
     if (
       containsProtectedText(rawAccepted.narration, protectedFacts) ||
@@ -1195,6 +1199,9 @@ export function createOrchestrator(options: OrchestratorOptions): Orchestrator {
       .finally(() => {
         busy.delete(clientId);
         running.delete(runningTask);
+        if (pendingOpenings.delete(clientId)) {
+          start(clientId, () => turn(clientId, null, true));
+        }
       });
 
     running.add(runningTask);
@@ -1563,7 +1570,11 @@ export function createOrchestrator(options: OrchestratorOptions): Orchestrator {
     updateNpcJournal,
 
     async idle() {
-      await Promise.allSettled([...running]);
+      // Tasks queued from a `.finally` (e.g. the opening of the next scene)
+      // are created after the snapshot of `running` resolves; drain them too.
+      while (running.size > 0) {
+        await Promise.allSettled([...running]);
+      }
     },
   };
 }

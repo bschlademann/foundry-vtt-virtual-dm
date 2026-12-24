@@ -609,6 +609,31 @@ describe("createOrchestrator", () => {
     expect(notices(recorded).join(" ")).toContain("Brok weist das zurück (ohne Check).");
   });
 
+  it("does not frame a physical attack as a polite social influence result", async () => {
+    const { orchestrator, recorded } = buildOrchestrator({
+      responses: [
+        {
+          narration: "Die Faust trifft Brok; die Taverne erstarrt.",
+          dialogue: [{ npcId: "brok", text: "Du Bastard!" }],
+          influence: {
+            npcId: "brok",
+            interaction: "itm",
+            feasibility: "willing",
+            risk: "none",
+          },
+        },
+      ],
+    });
+
+    await orchestrator.load();
+    orchestrator.handleAction("cli_1", "Ich schlage Brok mit der Faust ins Gesicht.");
+    await orchestrator.idle();
+
+    expect(notices(recorded).join(" ")).not.toContain("geht darauf ein");
+    expect(notices(recorded).join(" ")).not.toContain("weist das zurück");
+    expect(chatMessages(recorded).some((delivery) => delivery.content.includes("Die Faust trifft Brok"))).toBe(true);
+  });
+
   it("refuses a second turn while the first is still running", async () => {
     const { orchestrator, recorded } = buildOrchestrator({
       responses: [{ narration: "Der DM denkt nach.", dialogue: [] }],
@@ -868,10 +893,14 @@ Ein Haendler.
     const { transport, recorded } = createTransport();
     const logs: Record<string, unknown>[] = [];
     let currentSceneId = "s1";
+    const adapter = createMockAdapter({
+      responses: [
+        { narration: "Die Szene endet.", dialogue: [], scene: { ended: true } },
+        { narration: "Der Markt liegt im Morgennebel vor dir.", dialogue: [] },
+      ],
+    });
     const orchestrator = createOrchestrator({
-      adapter: createMockAdapter({
-        responses: [{ narration: "Die Szene endet.", dialogue: [], scene: { ended: true } }],
-      }),
+      adapter,
       transport,
       getPc: () => IMPORTED_PC,
       requestRoll: async () => { throw new Error("no roll"); },
@@ -891,6 +920,8 @@ Ein Haendler.
     expect(notices(recorded).join(" ")).toContain("Nächste Szene");
     const states = recorded.flatMap((entry) => entry.message.type === "sceneState" ? [entry.message] : []);
     expect(states.at(-1)).toMatchObject({ sceneId: "s2" });
+    expect(adapter.calls.length).toBe(2);
+    expect(chatMessages(recorded).some((delivery) => delivery.content.includes("Der Markt liegt im Morgennebel"))).toBe(true);
   });
 });
 
