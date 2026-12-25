@@ -104,6 +104,8 @@ const orchestrator = createOrchestrator({
   saveLocation: (location) => store.saveLocation(location),
   getDiscoveryLedger: (pcId) => store.getDiscoveryLedger(pcId),
   saveDiscoveryLedger: (ledger) => store.saveDiscoveryLedger(ledger),
+  getEncounter: () => store.getEncounter(),
+  saveEncounter: (encounter) => store.saveEncounter(encounter),
   saveCurrentLocationId: async (locationId) => {
     const campaign = await store.getCampaign();
     if (campaign === null) return;
@@ -130,6 +132,10 @@ hub.onMessage((client, message) => {
 
     case "checkDecision":
       orchestrator.handleCheckDecision(client.id, message);
+      return;
+
+    case "combatAction":
+      void orchestrator.handleCombatAction(client.id, message);
       return;
 
     case "updateNpcNote":

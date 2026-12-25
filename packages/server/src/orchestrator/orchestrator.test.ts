@@ -110,6 +110,7 @@ function buildOrchestrator(options: {
   let campaign: Campaign | null = options.campaign === undefined ? null : options.campaign;
   let locations: AdventureLocation[] = options.locations ?? [];
   const ledgers: Record<string, DiscoveryLedger> = { ...(options.ledgers ?? {}) };
+  let encounter: import("@virtual-dm/shared").CombatEncounter | null = null;
 
   const profiles: import("@virtual-dm/shared").NpcProfile[] = [];
   const savedProfiles: import("@virtual-dm/shared").NpcProfile[] = [];
@@ -188,6 +189,11 @@ function buildOrchestrator(options: {
       ledgers[ledger.pcId] = { ...ledger, discoveredFactIds: [...ledger.discoveredFactIds], failedSearches: { ...ledger.failedSearches } };
       return Promise.resolve();
     },
+    getEncounter: () => Promise.resolve(encounter),
+    saveEncounter: (next) => {
+      encounter = next;
+      return Promise.resolve();
+    },
     logger: silentLogger,
   });
 
@@ -204,6 +210,7 @@ function buildOrchestrator(options: {
     getCampaign: () => campaign,
     locations,
     ledgers,
+    getEncounter: () => encounter,
   };
 }
 
@@ -1377,6 +1384,90 @@ describe("Exploration Light (§16 Stufe 1)", () => {
     }
     const broadcasts = states.filter((entry) => entry.clientId === null);
     expect(broadcasts.every((entry) => entry.message.type === "sceneState" && (entry.message.discoveries ?? []).length === 0)).toBe(true);
+  });
+});
+
+describe("server-owned combat (§16 Stufe 3)", () => {
+  const COMBAT_ADVENTURE = [
+    "---",
+    "format: virtual-dm-adventure",
+    "version: 1",
+    'title: "Waldräuber-Überfall"',
+    "system: dnd5e",
+    "language: de",
+    "start: ueberfall",
+    "---",
+    "",
+    "# Überfall",
+    "",
+    "```yaml",
+    "type: scene",
+    "id: ueberfall",
+    "name: Überfall",
+    "location: Waldweg",
+    "present: []",
+    "enemies: [bandit]",
+    "```",
+    "",
+    "Der Weg ist blockiert.",
+    "",
+    "## Gegner: Waldräuber",
+    "",
+    "```yaml",
+    "type: enemy",
+    "id: bandit",
+    "name: Waldräuber",
+    "ac: 12",
+    "hp: 11",
+    "initiativeBonus: 0",
+    "attacks:",
+    '  - { id: klinge, name: Klinge, toHit: 2, damage: "1d4" }',
+    "```",
+    "",
+    "Ein bewaffneter Räuber.",
+  ].join("\n");
+
+  it("starts an encounter on scene opening, blocks free text and resolves panel actions", async () => {
+    const { orchestrator, adapter, recorded, logs, getEncounter } = buildOrchestrator({
+      responses: [{ narration: "Ein Räuber springt aus dem Gebüsch." }],
+      adventure: COMBAT_ADVENTURE,
+    });
+    await orchestrator.load();
+    orchestrator.startScene("cli_1");
+    await orchestrator.idle();
+
+    const encounter = getEncounter();
+    expect(encounter?.status).toBe("active");
+    expect(encounter?.sceneId).toBe("ueberfall");
+    expect(encounter?.combatants.map((candidate) => candidate.name)).toEqual(["Aelin", "Waldräuber"]);
+    expect(recorded.some((entry) => entry.message.type === "combatState")).toBe(true);
+
+    const callsBefore = adapter.calls.length;
+    orchestrator.handleAction("cli_1", "Ich schlage den Räuber.");
+    await orchestrator.idle();
+    expect(adapter.calls.length).toBe(callsBefore);
+    expect(notices(recorded).some((text) => text.includes("Kampf aktiv"))).toBe(true);
+
+    await orchestrator.handleCombatAction("cli_1", {
+      type: "combatAction",
+      encounterId: encounter!.id,
+      action: "dodge",
+    });
+    expect(logs.some((entry) => entry.type === "combatAction")).toBe(true);
+    expect(getEncounter()?.status).toBe("active");
+    expect(recorded.some((entry) => entry.message.type === "postChat")).toBe(true);
+
+    // Reconnect receives the active encounter again.
+    const beforeConnect = recorded.length;
+    await orchestrator.sendSceneState("cli_1");
+    expect(recorded.slice(beforeConnect).some((entry) => entry.message.type === "combatState")).toBe(true);
+
+    await orchestrator.handleCombatAction("cli_1", {
+      type: "combatAction",
+      encounterId: "enc_wrong",
+      action: "dodge",
+    });
+    expect(notices(recorded).some((text) => text.includes("nicht mehr aktuell"))).toBe(true);
   });
 });
 

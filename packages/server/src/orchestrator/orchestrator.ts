@@ -8,6 +8,9 @@ import {
   type Campaign,
   type CheckDecisionMessage,
   type ChatDelivery,
+  type CombatActionMessage,
+  type CombatDecisionMessage,
+  type CombatEncounter,
   type DiscoveryLedger,
   type Fact,
   type Npc,
@@ -31,6 +34,12 @@ import {
   type ParsedAdventure,
 } from "../adventure/parser";
 import { RollError, type ImportedPc, type RollOutcome, type RollRequest } from "../bridge";
+import {
+  activeCombatant,
+  createEncounter,
+  pcCombatantId,
+  resolveCombatAction,
+} from "../combat/encounter";
 import { LlmError } from "../llm/errors";
 import { extractJsonObject } from "../llm/json";
 import { buildAftermathSystemPrompt, buildOocPrompt, buildSystemPrompt } from "../llm/prompt";
@@ -126,6 +135,9 @@ export interface OrchestratorOptions {
   /** Per-PC discovery ledger and investigation clock (§16 Stufe 2). */
   getDiscoveryLedger?(pcId: string): Promise<DiscoveryLedger | null>;
   saveDiscoveryLedger?(ledger: DiscoveryLedger): Promise<unknown>;
+  /** Server-owned combat encounter (§16 Stufe 3). */
+  getEncounter?(): Promise<CombatEncounter | null>;
+  saveEncounter?(encounter: CombatEncounter | null): Promise<unknown>;
   /** Persist/load compact public turn history (ring buffer). */
   readHistory?(): Promise<unknown>;
   saveHistory?(entries: unknown[]): Promise<unknown>;
@@ -148,6 +160,8 @@ export interface Orchestrator {
   updateNpcNote(clientId: string, npcId: string, note: string): Promise<void>;
   /** Edit player-source public journal entries for an NPC (no LLM). */
   updateNpcJournal(clientId: string, edit: UpdateNpcJournalMessage): Promise<void>;
+  /** Resolve a structured action in the active server-owned encounter. */
+  handleCombatAction(clientId: string, message: CombatActionMessage): Promise<void>;
   /** Wait for in-flight turns (tests and graceful shutdown). */
   idle(): Promise<void>;
   readonly loaded: boolean;
@@ -198,6 +212,7 @@ export function createOrchestrator(options: OrchestratorOptions): Orchestrator {
   let history: TurnHistoryEntry[] = [];
   let historyPcId: string | null = null;
   let locations: AdventureLocation[] = [];
+  let encounter: CombatEncounter | null = null;
 
   const running = new Set<Promise<void>>();
   const busy = new Set<string>();
@@ -351,6 +366,95 @@ export function createOrchestrator(options: OrchestratorOptions): Orchestrator {
     }
   };
 
+  /** Start a server-owned encounter when a scene authors enemies (§16 Stufe 3). */
+  type CombatDecisionPayload = Omit<CombatDecisionMessage, "type" | "encounterId">;
+
+  /** Resolve enemy turns until the PC is active or the encounter is over. */
+  const advanceEnemyTurns = (
+    start: CombatEncounter,
+  ): { encounter: CombatEncounter; decisions: CombatDecisionPayload[] } => {
+    let current = start;
+    const decisions: CombatDecisionPayload[] = [];
+    for (let step = 0; step < 12 && current.status === "active"; step += 1) {
+      const next = activeCombatant(current);
+      if (next === null || next.side !== "enemy") break;
+      const target = current.combatants
+        .filter((candidate) => candidate.side === "pc" && candidate.hp > 0)
+        .sort((a, b) => a.hp - b.hp || a.id.localeCompare(b.id))[0];
+      const attack = next.attacks[0];
+      const result = resolveCombatAction(
+        current,
+        target === undefined || attack === undefined
+          ? { action: "endTurn" }
+          : { action: "attack", attackId: attack.id, targetId: target.id },
+      );
+      current = result.encounter;
+      decisions.push(result.decision);
+    }
+    return { encounter: current, decisions };
+  };
+
+  const beginSceneEncounter = async (
+    clientId: string,
+    adventure: ParsedAdventure,
+    scene: Scene,
+  ): Promise<void> => {
+    if (encounter !== null && encounter.status === "active") return;
+    const enemyIds = scene.presentEnemyIds ?? [];
+    if (enemyIds.length === 0) return;
+    const pc = options.getPc();
+    if (pc === null) return;
+
+    const enemyNames = enemyIds
+      .map((id) => adventure.statblocks.find((statblock) => statblock.id === id)?.name ?? id)
+      .join(", ");
+    const started = createEncounter({
+      encounterId: `enc_${randomUUID()}`,
+      sceneId: scene.id,
+      pc: pc.sheet,
+      foundryActorId: pc.foundryActorId,
+      statblocks: adventure.statblocks,
+      enemyIds,
+    });
+    const after = advanceEnemyTurns(started);
+    for (const decision of after.decisions) {
+      transport.broadcast({ type: "combatDecision", encounterId: started.id, ...decision });
+    }
+    if (after.encounter.status !== "active") {
+      await clearEncounter(after.encounter.status);
+    } else {
+      encounter = after.encounter;
+      try {
+        await options.saveEncounter?.(encounter);
+      } catch (error) {
+        logger.warn("Could not persist combat encounter", error);
+      }
+      transport.broadcast({ type: "combatState", encounter });
+      notice(`Kampf beginnt: ${enemyNames} greift an! Wähle eine Aktion im Panel.`, clientId);
+    }
+    await appendLog({
+      type: "combatStart",
+      clientId,
+      sceneId: scene.id,
+      encounterId: started.id,
+      enemyIds,
+      outcome: after.encounter.status,
+    });
+  };
+
+  const clearEncounter = async (outcome: "victory" | "defeat" | "fled"): Promise<void> => {
+    const ended = encounter;
+    encounter = null;
+    try {
+      await options.saveEncounter?.(null);
+    } catch (error) {
+      logger.warn("Could not clear combat encounter", error);
+    }
+    if (ended !== null) {
+      transport.broadcast({ type: "combatEnd", encounterId: ended.id, outcome });
+    }
+  };
+
   const persistNpcs = async (npcs: Npc[]): Promise<void> => {
     if (options.saveNpc === undefined || npcs.length === 0) {
       return;
@@ -487,11 +591,17 @@ export function createOrchestrator(options: OrchestratorOptions): Orchestrator {
       // Broadcast only public state; a per-PC discovery ledger must never leak
       // to another player's panel.
       transport.broadcast(buildSceneState(null, campaign));
+      if (encounter !== null && encounter.status === "active") {
+        transport.broadcast({ type: "combatState", encounter });
+      }
       await sendKnownNpcs();
       return;
     }
     const ledger = pc === null ? null : await loadDiscoveryLedger(pcDomainId(pc.foundryActorId));
     transport.sendTo(clientId, buildSceneState(ledger, campaign));
+    if (encounter !== null && encounter.status === "active") {
+      transport.sendTo(clientId, { type: "combatState", encounter });
+    }
     await sendKnownNpcs(clientId);
   };
 
@@ -672,6 +782,9 @@ export function createOrchestrator(options: OrchestratorOptions): Orchestrator {
     loaded: ReadyState,
     endedSceneId: string,
   ): Promise<void> => {
+    if (encounter !== null && encounter.status === "active") {
+      await clearEncounter("fled");
+    }
     const index = loaded.adventure.scenes.findIndex((scene) => scene.id === endedSceneId);
     const nextScene = index >= 0 ? loaded.adventure.scenes[index + 1] : undefined;
     if (!nextScene) {
@@ -779,6 +892,16 @@ export function createOrchestrator(options: OrchestratorOptions): Orchestrator {
       }
 
       state = { status: "ready", adventure: merged, sceneId };
+      try {
+        const storedEncounter = (await options.getEncounter?.()) ?? null;
+        encounter =
+          storedEncounter !== null && storedEncounter.sceneId === sceneId && storedEncounter.status === "active"
+            ? storedEncounter
+            : null;
+      } catch (error) {
+        logger.warn("Could not load combat encounter; starting without one", error);
+        encounter = null;
+      }
       history = await loadHistory();
       historyPcId = null;
       const journal = await loadJournal();
@@ -905,6 +1028,7 @@ export function createOrchestrator(options: OrchestratorOptions): Orchestrator {
     const npcs = presentNpcs(scene, adventure);
     if (opening) {
       await sendSceneState();
+      await beginSceneEncounter(clientId, adventure, scene);
     }
 
     let speech: { targets: Npc[]; text: string } | null = null;
@@ -1615,6 +1739,76 @@ export function createOrchestrator(options: OrchestratorOptions): Orchestrator {
     start(clientId, () => resolveOffer(clientId, offer, offer.check.mode));
   };
 
+  /** Resolve one structured PC action plus any immediate enemy replies (§16 Stufe 3). */
+  const handleCombatAction = async (
+    clientId: string,
+    message: CombatActionMessage,
+  ): Promise<void> => {
+    if (state.status !== "ready" || encounter === null || encounter.status !== "active") {
+      notice("Aktuell findet kein Kampf statt.", clientId);
+      return;
+    }
+    if (message.encounterId !== encounter.id) {
+      notice("Dieses Kampf-Angebot ist nicht mehr aktuell.", clientId);
+      return;
+    }
+    const pc = options.getPc();
+    if (pc === null) {
+      notice("Kein Charakter importiert.", clientId);
+      return;
+    }
+    const pcId = pcCombatantId(pc.foundryActorId);
+    const active = activeCombatant(encounter);
+    if (active === null || active.id !== pcId || active.side !== "pc") {
+      notice("Du bist nicht am Zug.", clientId);
+      return;
+    }
+
+    let current = encounter;
+    const decisions: CombatDecisionPayload[] = [];
+    const playerResult = resolveCombatAction(current, {
+      action: message.action,
+      attackId: message.attackId,
+      targetId: message.targetId,
+    });
+    current = playerResult.encounter;
+    decisions.push(playerResult.decision);
+
+    // The server also resolves enemy turns deterministically so the PC is next.
+    const after = advanceEnemyTurns(current);
+    current = after.encounter;
+    decisions.push(...after.decisions);
+
+    if (current.status !== "active") {
+      await clearEncounter(current.status);
+    } else {
+      encounter = current;
+      try {
+        await options.saveEncounter?.(encounter);
+      } catch (error) {
+        logger.warn("Could not persist combat encounter", error);
+      }
+      transport.broadcast({ type: "combatState", encounter });
+    }
+
+    for (const decision of decisions) {
+      transport.broadcast({ type: "combatDecision", encounterId: message.encounterId, ...decision });
+    }
+    if (encounter === null) {
+      const label =
+        current.status === "victory" ? "Sieg" : current.status === "defeat" ? "Niederlage" : "Flucht";
+      notice(`Kampf beendet: ${label}.`, clientId);
+    }
+    await appendLog({
+      type: "combatAction",
+      clientId,
+      encounterId: message.encounterId,
+      action: message.action,
+      outcome: current.status,
+      decisions: decisions.map((decision) => decision.text),
+    });
+  };
+
   return {
     load,
 
@@ -1646,6 +1840,11 @@ export function createOrchestrator(options: OrchestratorOptions): Orchestrator {
         return;
       }
 
+      if (encounter !== null && encounter.status === "active") {
+        notice("Kampf aktiv: wähle eine Aktion im Kampf-Panel (oder @DM für OOC).", clientId);
+        return;
+      }
+
       cancelOffers(clientId, "Neue Eingabe – offenes Check-Angebot verworfen.");
 
       if (parsed.kind === "speech") {
@@ -1662,6 +1861,8 @@ export function createOrchestrator(options: OrchestratorOptions): Orchestrator {
     },
 
     handleCheckDecision,
+
+    handleCombatAction,
 
     cancelOffersForClient(clientId) {
       return cancelOffers(clientId, null);

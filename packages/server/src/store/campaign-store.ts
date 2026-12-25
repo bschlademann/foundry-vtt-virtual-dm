@@ -1,10 +1,11 @@
-import { appendFile, mkdir, readFile, readdir } from "node:fs/promises";
+import { appendFile, mkdir, readFile, readdir, rm } from "node:fs/promises";
 import { join, resolve } from "node:path";
 
 import {
   AdventureLocationSchema,
   CAMPAIGN_SCHEMA_VERSION,
   CampaignSchema,
+  CombatEncounterSchema,
   DiscoveryLedgerSchema,
   DomainIdSchema,
   FactSchema,
@@ -16,6 +17,7 @@ import {
   SceneSchema,
   type AdventureLocation,
   type Campaign,
+  type CombatEncounter,
   type DiscoveryLedger,
   type Fact,
   type Npc,
@@ -117,6 +119,7 @@ const LAYOUT_DIRECTORIES = [
   "quests",
   "locations",
   "discoveries",
+  "combat",
   "log",
 ] as const;
 
@@ -174,6 +177,10 @@ export interface CampaignStore {
   getPlayerNotes(): Promise<PlayerNotesFile>;
   savePlayerNotes(notes: PlayerNotesFile): Promise<PlayerNotesFile>;
 
+  /** Active server-owned combat encounter (§16 Stufe 3); null clears it. */
+  getEncounter(): Promise<CombatEncounter | null>;
+  saveEncounter(encounter: CombatEncounter | null): Promise<void>;
+
   readAdventure(): Promise<string | null>;
   saveAdventure(markdown: string): Promise<void>;
 
@@ -204,6 +211,7 @@ export function createCampaignStore(options: CampaignStoreOptions): CampaignStor
   const adventurePath = join(rootDir, "adventure.md");
   const historyPath = join(rootDir, "history.json");
   const playerNotesPath = join(rootDir, "player-notes.json");
+  const encounterPath = join(rootDir, "combat", "encounter.json");
 
   const ensureLayout = async (): Promise<void> => {
     await Promise.all(
@@ -310,6 +318,26 @@ export function createCampaignStore(options: CampaignStoreOptions): CampaignStor
       await ensureLayout();
       await writeJsonAtomic(playerNotesPath, parsed);
       return parsed;
+    },
+
+    async getEncounter() {
+      const raw = await readJson(encounterPath);
+      if (raw === null) return null;
+      return validate((value) => CombatEncounterSchema.parse(value), raw, "combat/encounter.json");
+    },
+
+    async saveEncounter(encounter) {
+      await ensureLayout();
+      if (encounter === null) {
+        await rm(encounterPath, { force: true });
+        return;
+      }
+      const parsed = validate(
+        (value) => CombatEncounterSchema.parse(value),
+        encounter,
+        "combat/encounter.json",
+      );
+      await writeJsonAtomic(encounterPath, parsed);
     },
 
     async readAdventure() {
