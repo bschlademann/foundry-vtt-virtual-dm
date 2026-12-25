@@ -1269,10 +1269,20 @@ Fast die gesamte vorhandene Check-Kette wird wiederverwendet:
   Kampfrolle/Taktik, bei **unerwarteter Gewalt außerhalb** eines etablierten
   Kampfes Schock-/Schutz-/Flucht-/Deeskalationsreaktionen.
 - Neue WS-Nachrichten `combatState`, `combatAction`, `combatDecision`,
-  `combatEnd`; `PROTOCOL_VERSION` 7 (bzw. 8 bei neuen Nachrichten); Panel mit
-  Initiativliste und Aktionsbuttons.
+  `combatEnd`; `PROTOCOL_VERSION` 8; Panel mit Initiativliste und Aktionsbuttons.
 - Erster Test: ein Waldräuber-Überfall in der neuen Szene – ein Gegner, drei
   Runden, danach Sieg oder Flucht zurück in Exploration.
+- **Umgesetzt (Grundlage):** `Statblock`/`CombatEncounter` in `shared`, Parser
+  für `type: enemy` + `scene.enemies`, server-owned Würfel/Initiative/Angriff/
+  Ausweichen/Flucht in `packages/server/src/combat/encounter.ts`, Persistenz in
+  `combat/encounter.json`, Orchestrator startet Encounter bei Szeneneröffnung
+  (inkl. sofortiger Gegnerzüge bis zum PC), blockiert freie Texteingaben während
+  aktivem Kampf außer `@DM`, Panel zeigt Initiativliste/Angriff/Ziel/Ausweichen/
+  Fliehen und empfängt `combatState`/`combatDecision`/`combatEnd`; Parser- und
+  Kampf-Tests grün, Modul gebaut (Protokoll 8).
+- **Noch offen:** echte Player-Actions/Zauber aus dem Bogen, Foundry-Token/HP-Sync
+  über das Modul, NPC-Taktik über reine Statblocks hinaus, manuelle Foundry-
+  Abnahme des Waldräuber-Überfalls.
 
 ### Stufe 4 – Kampf vollständig (sehr groß)
 
@@ -1293,8 +1303,10 @@ Protokoll-Bump 6 hat die Angebots-Lifecycle aus §17 mitgenommen, 7 die
 
 ### Nächster Schritt
 
-Stufe 0–2 sind mit Tests umgesetzt; als Nächstes Foundry-Abnahme (Ortswechsel,
-Suche/Clock, Panel-Ort und Entdeckungen) und danach Stufe 3 (Kampf-Grundlage).
+Stufe 0–3 (Grundlage) sind mit Tests umgesetzt; als Nächstes Foundry-Abnahme:
+Ortswechsel/Suche/Clock/Panel-Entdeckungen (§16 Stufe 1/2) und der
+Waldräuber-Überfall (§16 Stufe 3, eine Gegner-Runde, Sieg/Flucht, Reconnect).
+Danach Stufe 3-Rest (Bogen-Aktionen/Zauber, Foundry-Token/HP-Sync) und Stufe 4.
 
 ---
 
