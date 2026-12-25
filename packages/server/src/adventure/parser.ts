@@ -7,6 +7,7 @@ import {
   AdventureCheckSchema,
   AdventureKnownRelationsYamlSchema,
   AdventureCheckYamlSchema,
+  AdventureEnemyYamlSchema,
   AdventureFactsYamlSchema,
   AdventureLocationSchema,
   AdventureLocationYamlSchema,
@@ -20,6 +21,7 @@ import {
   type AdventurePublicRelation,
   type Fact,
   type Npc,
+  type Statblock,
   type Scene,
 } from "@virtual-dm/shared";
 
@@ -38,6 +40,8 @@ export interface ParsedAdventure {
   facts: Fact[];
   locations: AdventureLocation[];
   checks: AdventureCheck[];
+  /** Enemy statblocks from `type: enemy` blocks (§16 Stufe 3). */
+  statblocks: Statblock[];
   /** Explicitly public starting relations from `type: knownRelations` blocks. */
   knownRelations: AdventurePublicRelation[];
   warnings: AdventureWarning[];
@@ -72,9 +76,13 @@ const SCENE_KEYS = new Set([
   "objective",
   "mood",
   "present",
+  "enemies",
   "secrets",
   "beats",
 ]);
+
+const ENEMY_KEYS = new Set(["type", "id", "name", "ac", "hp", "initiativeBonus", "attacks", "description"]);
+const ENEMY_ATTACK_KEYS = new Set(["id", "name", "toHit", "damage", "range"]);
 const BEAT_KEYS = new Set([
   "id",
   "summary",
@@ -157,6 +165,7 @@ export function parseAdventure(markdown: string): ParsedAdventure {
   const facts: Fact[] = [];
   const locations: AdventureLocation[] = [];
   const checks: AdventureCheck[] = [];
+  const statblocks: Statblock[] = [];
   const knownRelations: AdventurePublicRelation[] = [];
 
   const sceneIds = new Set<string>();
@@ -164,6 +173,7 @@ export function parseAdventure(markdown: string): ParsedAdventure {
   const factIds = new Set<string>();
   const locationIds = new Set<string>();
   const checkIds = new Set<string>();
+  const statblockIds = new Set<string>();
 
   const sceneLines = new Map<string, number>();
   const npcLines = new Map<string, number>();
@@ -218,6 +228,7 @@ export function parseAdventure(markdown: string): ParsedAdventure {
         mood: yaml.mood,
         description: section.prose,
         presentNpcIds: yaml.present,
+        presentEnemyIds: yaml.enemies,
         secrets: yaml.secrets,
         beats: yaml.beats.map((beat) => ({
           id: beat.id,
@@ -267,6 +278,10 @@ export function parseAdventure(markdown: string): ParsedAdventure {
 
         case "check":
           parseCheckSection(data, section, checkIds, warnings, checks);
+          break;
+
+        case "enemy":
+          parseEnemySection(data, section, statblockIds, warnings, statblocks);
           break;
 
         case "knownRelations":
@@ -320,6 +335,7 @@ export function parseAdventure(markdown: string): ParsedAdventure {
     npcs,
     knownRelations,
     locations,
+    statblockIds,
     sceneIds,
     npcIds,
     factIds,
@@ -329,7 +345,7 @@ export function parseAdventure(markdown: string): ParsedAdventure {
     warnings,
   });
 
-  return { meta, scenes, npcs, facts, locations, checks, knownRelations, warnings };
+  return { meta, scenes, npcs, facts, locations, checks, statblocks, knownRelations, warnings };
 }
 
 /**
@@ -703,12 +719,59 @@ function parseCheckSection(
   checkIds.add(check.id);
 }
 
+function parseEnemySection(
+  data: Record<string, unknown>,
+  section: Section,
+  statblockIds: Set<string>,
+  warnings: AdventureWarning[],
+  statblocks: Statblock[],
+): void {
+  warnUnknownKeys(data, ENEMY_KEYS, "enemy", section.line, warnings);
+  if (Array.isArray(data.attacks)) {
+    for (const [index, entry] of (data.attacks as unknown[]).entries()) {
+      warnUnknownKeys(entry, ENEMY_ATTACK_KEYS, `attacks[${index}]`, section.line, warnings);
+    }
+  }
+  const { type: _type, ...rest } = data;
+  const result = AdventureEnemyYamlSchema.omit({ type: true }).safeParse(rest);
+  if (!result.success) {
+    warnings.push({
+      line: section.line,
+      message: `Enemy is invalid: ${formatIssues(result.error.issues)}`,
+    });
+    return;
+  }
+  if (statblockIds.has(result.data.id)) {
+    warnings.push({
+      line: section.line,
+      message: `Duplicate enemy id "${result.data.id}" skipped.`,
+    });
+    return;
+  }
+  const attackIds = new Set<string>();
+  for (const attack of result.data.attacks) {
+    if (attackIds.has(attack.id)) {
+      warnings.push({
+        line: section.line,
+        message: `Enemy "${result.data.id}" has duplicate attack id "${attack.id}".`,
+      });
+    }
+    attackIds.add(attack.id);
+  }
+  statblocks.push({
+    ...result.data,
+    description: result.data.description || section.prose,
+  });
+  statblockIds.add(result.data.id);
+}
+
 interface ReferenceContext {
   meta: AdventureMeta;
   scenes: Scene[];
   npcs: Npc[];
   knownRelations: AdventurePublicRelation[];
   locations: AdventureLocation[];
+  statblockIds: Set<string>;
   sceneIds: Set<string>;
   npcIds: Set<string>;
   factIds: Set<string>;
@@ -725,6 +788,7 @@ function validateReferences(context: ReferenceContext): void {
     npcs,
     knownRelations,
     locations,
+    statblockIds,
     sceneIds,
     npcIds,
     factIds,
@@ -755,6 +819,14 @@ function validateReferences(context: ReferenceContext): void {
         warnings.push({
           line,
           message: `Scene "${scene.id}" lists unknown NPC "${npcId}" as present.`,
+        });
+      }
+    }
+    for (const enemyId of scene.presentEnemyIds ?? []) {
+      if (!statblockIds.has(enemyId)) {
+        warnings.push({
+          line,
+          message: `Scene "${scene.id}" references unknown enemy "${enemyId}".`,
         });
       }
     }

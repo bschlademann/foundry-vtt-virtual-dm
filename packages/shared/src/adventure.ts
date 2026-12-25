@@ -1,5 +1,7 @@
 import { z } from "zod";
 
+import { StatblockSchema } from "./combat";
+
 import {
   DomainIdSchema,
   FactSchema,
@@ -85,11 +87,16 @@ export const AdventureSceneYamlSchema = z.object({
   /** Starting location for this scene (references `type: location` id). */
   locationId: DomainIdSchema.nullable().optional(),
   present: z.array(DomainIdSchema).max(100).default([]),
+  /** Enemy statblock ids that ambush the PCs when this scene opens (§16 Stufe 3). */
+  enemies: z.array(DomainIdSchema).max(30).default([]),
   secrets: z.array(z.string().min(1).max(2000)).max(100).default([]),
   beats: z.array(AdventureBeatSchema).max(20).default([]),
 });
 
 export type AdventureSceneYaml = z.infer<typeof AdventureSceneYamlSchema>;
+
+export const AdventureEnemyYamlSchema = StatblockSchema.extend({ type: z.literal("enemy") });
+export type AdventureEnemyYaml = z.infer<typeof AdventureEnemyYamlSchema>;
 
 export const AdventureNpcYamlSchema = z.object({
   type: z.literal("npc"),
@@ -226,6 +233,7 @@ export const AdventureEntityYamlSchema = z.union([
   AdventureNpcYamlSchema,
   AdventureFactsYamlSchema,
   AdventureLocationYamlSchema,
+  AdventureEnemyYamlSchema,
   AdventureCheckYamlSchema,
   AdventureKnownRelationsYamlSchema,
 ]);

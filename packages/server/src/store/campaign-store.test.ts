@@ -81,6 +81,7 @@ const scene: Scene = {
   mood: "Rauchig, angespannt.",
   description: "Der Regen prasselt gegen die Butzenscheiben.",
   presentNpcIds: ["brok"],
+  presentEnemyIds: [],
   secrets: ["Vael ist ein Spitzel."],
   beats: [],
   ended: false,

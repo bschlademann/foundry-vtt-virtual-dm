@@ -395,6 +395,55 @@ describe("parseAdventure", () => {
     expect(() => parseAdventure(adventure(body))).toThrow(/Invalid YAML/);
   });
 
+  it("parses enemy statblocks and scene enemy references", () => {
+    const body = [
+      ...tavernSceneYaml(["enemies: [bandit]"]),
+      "",
+      "## Gegner: Waldräuber",
+      "",
+      "```yaml",
+      "type: enemy",
+      "id: bandit",
+      "name: Waldräuber",
+      "ac: 12",
+      "hp: 11",
+      "initiativeBonus: 0",
+      "attacks:",
+      '  - { id: klinge, name: Klinge, toHit: 3, damage: "1d6+1" }',
+      "```",
+      "",
+      "Ein bewaffneter Räuber.",
+    ].join("\n");
+
+    const parsed = parseAdventure(adventure(body));
+
+    expect(parsed.warnings).toEqual([]);
+    expect(parsed.scenes[0]?.presentEnemyIds).toEqual(["bandit"]);
+    expect(parsed.statblocks).toEqual([
+      {
+        id: "bandit",
+        name: "Waldräuber",
+        ac: 12,
+        hp: 11,
+        initiativeBonus: 0,
+        attacks: [{ id: "klinge", name: "Klinge", toHit: 3, damage: "1d6+1", range: 5 }],
+        description: "Ein bewaffneter Räuber.",
+      },
+    ]);
+  });
+
+  it("warns about unknown enemy references in a scene", () => {
+    const parsed = parseAdventure(adventure([...tavernSceneYaml(["enemies: [geist]"])].join("\n")));
+
+    expect(parsed.warnings).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          message: expect.stringContaining('unknown enemy "geist"'),
+        }),
+      ]),
+    );
+  });
+
   it("warns when the start scene does not exist", () => {
     const parsed = parseAdventure(adventure([...tavernSceneYaml()].join("\n"), "somewhere-else"));
 

@@ -1,6 +1,7 @@
 import { z } from "zod";
 
 import { AFFINITY_MAX, AFFINITY_MIN } from "./clamp";
+import { DomainIdSchema, type DomainId } from "./ids";
 import {
   JournalSourceSchema,
   PcSheetSchema,
@@ -9,8 +10,8 @@ import {
   type PublicRelationAttitude,
 } from "./protocol";
 
-export { JournalSourceSchema, PublicRelationAttitudeSchema };
-export type { JournalSource, PublicRelationAttitude };
+export { DomainIdSchema, JournalSourceSchema, PublicRelationAttitudeSchema };
+export type { DomainId, JournalSource, PublicRelationAttitude };
 
 /**
  * Campaign data model.
@@ -21,18 +22,6 @@ export type { JournalSource, PublicRelationAttitude };
  */
 
 export const CAMPAIGN_SCHEMA_VERSION = 1 as const;
-
-/**
- * Ids end up in file names (`npcs/<id>.json`), so they must not contain path
- * separators or start with a dot.
- */
-export const DomainIdSchema = z
-  .string()
-  .min(1)
-  .max(128)
-  .regex(/^[A-Za-z0-9][A-Za-z0-9._-]*$/, "id may only contain letters, digits, '.', '_' and '-'");
-
-export type DomainId = z.infer<typeof DomainIdSchema>;
 
 const isoTimestamp = z.iso.datetime();
 
@@ -354,6 +343,8 @@ export const SceneSchema = z.object({
   mood: z.string().max(1000).default(""),
   description: z.string().max(20_000).default(""),
   presentNpcIds: z.array(DomainIdSchema).max(100).default([]),
+  /** Enemy statblock ids present in this scene; non-empty starts an encounter. */
+  presentEnemyIds: z.array(DomainIdSchema).max(30).default([]).optional(),
   secrets: z.array(z.string().min(1).max(2000)).max(100).default([]),
   beats: z.array(SceneBeatSchema).max(20).default([]),
   ended: z.boolean().default(false),
