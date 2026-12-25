@@ -6,6 +6,8 @@ import {
   type ActiveMention,
   type CheckDecisionChoice,
   type CheckOfferMessage,
+  type CombatActionKind,
+  type CombatEncounter,
   type KnownNpc,
   type KnownQuestLink,
   type PublicRelationAttitude,
@@ -30,6 +32,8 @@ export interface PanelView {
   sceneNpcs: SceneNpc[];
   knownNpcs: KnownNpc[];
   questCatalog: KnownQuestLink[];
+  combat: CombatEncounter | null;
+  myCombatantId: string | null;
 }
 
 export interface PanelHandlers {
@@ -44,6 +48,12 @@ export interface PanelHandlers {
   checkDecision(requestId: string, choice: CheckDecisionChoice): boolean;
   saveNpcNote?(npcId: string, note: string): void;
   saveNpcJournal?(edit: Omit<UpdateNpcJournalMessage, "type">): void;
+  combatAction?(action: {
+    encounterId: string;
+    action: CombatActionKind;
+    attackId?: string;
+    targetId?: string;
+  }): void;
 }
 
 const STATE_LABELS: Record<ConnectionState, string> = {
@@ -104,6 +114,8 @@ const EMPTY_VIEW: PanelView = {
   sceneNpcs: [],
   knownNpcs: [],
   questCatalog: [],
+  combat: null,
+  myCombatantId: null,
 };
 
 const DM_OPTION: MentionOption = {
@@ -341,6 +353,30 @@ export class VirtualDmPanel extends foundry.applications.api.ApplicationV2 {
     root
       .querySelector<HTMLButtonElement>("[data-vdm-action='scene']")
       ?.addEventListener("click", () => this.#handlers.startScene?.());
+
+    root.querySelectorAll<HTMLButtonElement>("[data-vdm-combat]").forEach((button) => {
+      button.addEventListener("click", () => {
+        const action = button.dataset.vdmCombat as CombatActionKind | undefined;
+        const encounter = this.#view.combat;
+        if (action === undefined || encounter === null) {
+          return;
+        }
+        const attackId =
+          action === "attack"
+            ? root.querySelector<HTMLSelectElement>("select[name='combatAttack']")?.value
+            : undefined;
+        const targetId =
+          action === "attack"
+            ? root.querySelector<HTMLSelectElement>("select[name='combatTarget']")?.value
+            : undefined;
+        this.#handlers.combatAction?.({
+          encounterId: encounter.id,
+          action,
+          ...(attackId ? { attackId } : {}),
+          ...(targetId ? { targetId } : {}),
+        });
+      });
+    });
 
     root.querySelectorAll<HTMLButtonElement>("[data-vdm-check-choice]").forEach((button) => {
       button.addEventListener("click", () => {
@@ -667,6 +703,62 @@ export class VirtualDmPanel extends foundry.applications.api.ApplicationV2 {
     `;
   }
 
+  #buildCombatHtml(): string {
+    const combat = this.#view.combat;
+    if (combat === null || combat.status !== "active") {
+      return "";
+    }
+
+    const byId = new Map(combat.combatants.map((combatant) => [combatant.id, combatant]));
+    const orderItems = combat.order
+      .map((id, index) => {
+        const combatant = byId.get(id);
+        if (combatant === undefined) return "";
+        const active = index === combat.activeIndex ? " vdm-combat-active" : "";
+        const down = combatant.hp <= 0 ? " vdm-combat-down" : "";
+        const conditions = combatant.conditions.join(", ");
+        return `<li class="${active.trim()}${down}"><span>${escapeHtml(combatant.name)}</span><span>TP ${combatant.hp}/${combatant.maxHp}${conditions ? ` · ${escapeHtml(conditions)}` : ""}</span></li>`;
+      })
+      .join("");
+
+    const active = byId.get(combat.order[combat.activeIndex] ?? "") ?? null;
+    const myTurn = active !== null && active.id === this.#view.myCombatantId;
+    const targets = combat.combatants
+      .filter((combatant) => combatant.side === "enemy" && combatant.hp > 0)
+      .map(
+        (combatant) =>
+          `<option value="${escapeHtml(combatant.id)}">${escapeHtml(combatant.name)} (TP ${combatant.hp}/${combatant.maxHp})</option>`,
+      )
+      .join("");
+    const attacks = (active?.attacks ?? [])
+      .map(
+        (attack) =>
+          `<option value="${escapeHtml(attack.id)}">${escapeHtml(attack.name)} (+${attack.toHit}, ${escapeHtml(attack.damage)})</option>`,
+      )
+      .join("");
+
+    const controls = myTurn
+      ? `<div class="vdm-combat-controls">
+           <select name="combatAttack" aria-label="Angriff">${attacks || `<option value="">Kein Angriff</option>`}</select>
+           <select name="combatTarget" aria-label="Ziel">${targets || `<option value="">Kein Ziel</option>`}</select>
+           <div class="vdm-combat-buttons">
+             <button type="button" data-vdm-combat="attack" ${attacks && targets ? "" : "disabled"}>Angreifen</button>
+             <button type="button" data-vdm-combat="dodge">Ausweichen</button>
+             <button type="button" data-vdm-combat="flee">Fliehen</button>
+             <button type="button" data-vdm-combat="endTurn">Zug beenden</button>
+           </div>
+         </div>`
+      : `<div class="vdm-combat-wait">${active ? escapeHtml(active.name) : "Kampf"} ist am Zug …</div>`;
+
+    return `
+      <div class="vdm-combat" role="group" aria-label="Kampf">
+        <div class="vdm-combat-head"><strong>Kampf · Runde ${combat.round}</strong><span>Server-gewürfelt</span></div>
+        <ol class="vdm-combat-order">${orderItems}</ol>
+        ${controls}
+      </div>
+    `;
+  }
+
   #buildJournalHtml(knownNpcs: KnownNpc[]): string {
     const selected = knownNpcs.find((npc) => npc.id === this.#selectedNpcId) ?? null;
     if (selected !== null) {
@@ -762,6 +854,7 @@ export class VirtualDmPanel extends foundry.applications.api.ApplicationV2 {
       sceneDiscoveries,
       sceneNpcs,
       knownNpcs,
+      combat,
     } = this.#view;
     const active = state !== "disconnected";
     const connected = state === "connected";
@@ -852,6 +945,7 @@ export class VirtualDmPanel extends foundry.applications.api.ApplicationV2 {
           }>Wurf-Test</button>
         </div>
         ${this.#buildOfferHtml()}
+        ${this.#buildCombatHtml()}
         <div class="vdm-tabs">
           <button type="button" class="vdm-tab${this.#tab === "log" ? " vdm-tab--active" : ""}" data-vdm-tab="log">Log</button>
           <button type="button" class="vdm-tab${this.#tab === "npcs" ? " vdm-tab--active" : ""}" data-vdm-tab="npcs">Bekannte NPCs (${knownNpcs.length})</button>

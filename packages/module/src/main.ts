@@ -2,6 +2,8 @@ import {
   parseComposerInput,
   resolveComposerTargets,
   type CheckDecisionChoice,
+  type CombatActionKind,
+  type CombatEncounter,
   type KnownNpc,
   type KnownQuestLink,
   type RollCheckMessage,
@@ -38,6 +40,8 @@ let sceneDiscoveries: string[] = [];
 let sceneNpcs: SceneNpc[] = [];
 let knownNpcs: KnownNpc[] = [];
 let questCatalog: KnownQuestLink[] = [];
+let combat: CombatEncounter | null = null;
+let myCombatantId: string | null = null;
 
 function log(line: string, speaker?: string): void {
   console.log(`${MODULE_ID} | ${line}`);
@@ -66,6 +70,8 @@ function refreshPanel(): void {
     sceneNpcs,
     knownNpcs,
     questCatalog,
+    combat,
+    myCombatantId,
   });
 }
 
@@ -145,6 +151,7 @@ function importActor(actorId: string): void {
   }
 
   selectedActorId = actor.id;
+  myCombatantId = `pc-${actor.id.replace(/[^A-Za-z0-9._-]/g, "-").slice(0, 120)}`;
   pcLabel = `${payload.sheet.name} – Stufe ${payload.sheet.level}`;
   log(`PC-Import gesendet: ${payload.sheet.name}.`);
   refreshPanel();
@@ -323,6 +330,18 @@ async function handleRollCheck(message: RollCheckMessage): Promise<void> {
   }
 }
 
+function sendCombatAction(action: {
+  encounterId: string;
+  action: CombatActionKind;
+  attackId?: string;
+  targetId?: string;
+}): void {
+  const sent = socket?.send({ type: "combatAction", ...action });
+  if (sent !== true) {
+    log("Kampf-Aktion konnte nicht gesendet werden.");
+  }
+}
+
 function handleServerMessage(message: ServerMessage): void {
   switch (message.type) {
     case "welcome":
@@ -385,6 +404,22 @@ function handleServerMessage(message: ServerMessage): void {
       void handleRollCheck(message);
       return;
 
+    case "combatState":
+      combat = message.encounter;
+      refreshPanel();
+      return;
+
+    case "combatDecision":
+      log(`[Kampf] ${message.text}`, "Spielleiter");
+      return;
+
+    case "combatEnd":
+      if (combat?.id === message.encounterId) {
+        combat = null;
+        refreshPanel();
+      }
+      return;
+
     case "pong":
     case "error":
       return;
@@ -435,6 +470,7 @@ function ensurePanel(): VirtualDmPanel {
     checkDecision: sendCheckDecision,
     saveNpcNote,
     saveNpcJournal,
+    combatAction: sendCombatAction,
   });
   refreshPanel();
   return panel;
